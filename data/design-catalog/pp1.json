@@ -1,0 +1,54 @@
+{
+  "grade": "pp1",
+  "gradeNumber": 0,
+  "label": "Pre-Primary 1",
+  "levelName": "Primary School",
+  "filePattern": "(^|[^a-z0-9])(pp\\s*-?\\s*1|pre[\\s_.-]*primary[\\s_.-]*(1|one|i))([^a-z0-9]|$)",
+  "lessonMinutes": 30,
+  "page": "https://kicd.ac.ke/cbc-materials/curriculum-designs/",
+  "note": "Pre-Primary 1 designs are read from a folder: run importGradeDesigns.js pp1 --from <folder>. Lessons are 30 minutes; the KICD allocation is 25 a week (Language 5, Mathematical 5, Creative 6, Environmental 5, Religious 3, Pastoral Instruction 1). Grade 0 stands for PP1.",
+  "subjects": [
+    {
+      "slug": "language",
+      "name": "Language",
+      "lessonsPerWeek": 5,
+      "urls": []
+    },
+    {
+      "slug": "mathematics",
+      "name": "Mathematics",
+      "lessonsPerWeek": 5,
+      "urls": []
+    },
+    {
+      "slug": "creative-activities",
+      "name": "Creative Activities",
+      "lessonsPerWeek": 6,
+      "urls": []
+    },
+    {
+      "slug": "environmental-activities",
+      "name": "Environmental Activities",
+      "lessonsPerWeek": 5,
+      "urls": []
+    },
+    {
+      "slug": "cre",
+      "name": "Christian Religious Education",
+      "lessonsPerWeek": 3,
+      "urls": []
+    },
+    {
+      "slug": "hre",
+      "name": "Hindu Religious Education",
+      "lessonsPerWeek": 3,
+      "urls": []
+    },
+    {
+      "slug": "ire",
+      "name": "Islamic Religious Education",
+      "lessonsPerWeek": 3,
+      "urls": []
+    }
+  ]
+}

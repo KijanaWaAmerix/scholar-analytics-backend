@@ -17,7 +17,7 @@ const designs = {
 };
 
 for (const file of fs.readdirSync(__dirname).sort()) {
-  const match = file.match(/^(grade\d{1,2}-[a-z0-9-]+)\.json$/);
+  const match = file.match(/^((?:grade\d{1,2}|pp[12])-[a-z0-9-]+)\.json$/);
   if (!match || file.endsWith('-design-2024.json')) continue;
   designs[match[1]] = JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'));
 }

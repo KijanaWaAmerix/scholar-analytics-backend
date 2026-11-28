@@ -66,7 +66,7 @@ const fetchPdf = async (url) => {
   /* PDFs in a folder: read each cover page and keep the newest one for each subject */
   const fromAt = args.indexOf('--from');
   const fromDir = fromAt >= 0 ? args[fromAt + 1] : null;
-  const gradeNumber = Number(String(catalog.grade).replace(/\D/g, ''));
+  const gradeNumber = Number.isInteger(catalog.gradeNumber) ? catalog.gradeNumber : Number(String(catalog.grade).replace(/\D/g, ''));
   const fromFolder = new Map();
   if (fromDir) {
     if (!fs.existsSync(fromDir)) { console.error(`Folder not found: ${fromDir}`); process.exit(1); }
@@ -79,8 +79,10 @@ const fetchPdf = async (url) => {
         const buffer = fs.readFileSync(file.full);
         if (buffer.slice(0, 4).toString() !== '%PDF') continue;
         const cover = await coverOf(buffer);
-        if (cover.grade !== gradeNumber) continue;
-        const area = cover.area.toLowerCase().replace(/[^a-z]/g, '');
+        /* Pre-Primary: a cover can leave the level off (Creative Activities), then the file name says PP1 */
+        const nameSaysLevel = catalog.filePattern && new RegExp(catalog.filePattern, 'i').test(file.f);
+        if (cover.grade !== gradeNumber && !(cover.grade === null && nameSaysLevel)) continue;
+        const area = (cover.area || file.f.replace(/\.pdf$/i, '')).toLowerCase().replace(/[^a-z]/g, '');
         const match = catalog.subjects.find((sub) => area.includes(sub.name.toLowerCase().replace(/[^a-z ]/g, '').split(' ')[0].slice(0, 5)));
         if (!match) { console.log(`  skipped ${file.f}: cover says "${cover.area}", no subject in the list`); continue; }
         const key = `${catalog.grade}-${match.slug}`;
@@ -136,6 +138,7 @@ const fetchPdf = async (url) => {
 
     try {
       const read = await designFromPdf(pdf, {
+        gradeFallback: catalog.filePattern ? gradeNumber : undefined,
         source: `KICD ${catalog.levelName || 'Junior School'} Curriculum Design (${path.basename(where)})`,
         lessonsPerWeek: subject.lessonsPerWeek,
         lessonMinutes: catalog.lessonMinutes || 40,
@@ -156,7 +159,7 @@ const fetchPdf = async (url) => {
         design.total_suggested_lessons = design.strands.reduce((n, s) => n + s.sub_strands.reduce((m, x) => m + (x.lessons || 0), 0), 0);
       }
       const problems = [...read.problems, ...validateDesign(design)];
-      if (design.grade !== Number(String(catalog.grade).replace(/\D/g, ''))) {
+      if (design.grade !== gradeNumber) {
         problems.push(`The PDF says grade ${design.grade}, expected ${catalog.grade}. Is it the right file?`);
       }
 
@@ -168,7 +171,7 @@ const fetchPdf = async (url) => {
 
       read.notes.forEach((n) => console.log('  note: ' + n));
       const counts = design.strands.flatMap((s) => s.sub_strands);
-      console.log(`  ${design.learning_area}, Grade ${design.grade}: ${design.strands.length} strands, ${counts.length} sub-strands, ${design.total_suggested_lessons} lessons`);
+      console.log(`  ${design.learning_area}, ${catalog.label}: ${design.strands.length} strands, ${counts.length} sub-strands, ${design.total_suggested_lessons} lessons`);
 
       if (problems.length) {
         const file = path.join(reviewDir, `${key}.json`);

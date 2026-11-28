@@ -899,6 +899,8 @@ const coverFrom = (cover) => {
     const own = cover.map((t) => t.match(/^(?!(?:JUNIOR|PRIMARY|LOWER|UPPER)\b)(.{3,60}?)\s+CURRICULUM\s+DESIGNS?\s*$/i)).find(Boolean);
     if (own) area = own[1].replace(/\s*&\s*/g, ' and ');
   }
+  /* Pre-Primary 1: "PRE PRIMARY I" / "PRE - PRIMARY 1" (grade 0 stands for PP1) */
+  if (cover.some((t) => /^PRE[\s-]*PRIMARY\s*[-:]?\s*(1|I|ONE)\s*$/i.test(t.trim()))) return { area, grade: 0 };
   const gradeLine = cover.find((t) => /^(GRADE|GREDI(\s+YA)?)\s*(\d|SABA|NANE|TISA)/i.test(t)) || '';
   const word = (gradeLine.match(/\b(SABA|NANE|TISA)\b/i) || [])[1];
   const grade = word ? GRADE_WORDS[word.toUpperCase()] : Number((gradeLine.match(/\d+/) || [])[0]);
@@ -921,6 +923,7 @@ const findCover = (pages) => {
     if (!first.area) {
       const m = text.match(/ESSENCE\s+STATEMENT\s+FOR\s+([A-Z][A-Z &]*?)(?=\s{2,}|\s+[A-Z][a-z]|\s*$)/);
       if (m) first.area = m[1].trim();
+      else if (/ESSENCE\s+STATEMENT\s+([A-Za-z]+(?:\s+[A-Za-z]+)?\s+Activities)\b/i.test(text)) first.area = text.match(/ESSENCE\s+STATEMENT\s+([A-Za-z]+(?:\s+[A-Za-z]+)?\s+Activities)\b/i)[1].toUpperCase();
       else if (/English\s+is\s+a\s+major\s+language/i.test(text)) first.area = 'ENGLISH';
     }
   }
@@ -938,12 +941,15 @@ const coverOf = async (buffer) => {
  * The whole job for one PDF file: pages, cover page (learning area and grade),
  * tables. Returns { design, problems, notes }.
  */
-const designFromPdf = async (buffer, { source = '', lessonsPerWeek, lessonMinutes = 40 } = {}) => {
+const designFromPdf = async (buffer, { source = '', lessonsPerWeek, lessonMinutes = 40, gradeFallback } = {}) => {
   const pages = await extractPages(buffer);
   /* The cover page says: JUNIOR SCHOOL CURRICULUM DESIGN / <LEARNING AREA> / GRADE n */
-  const { area, grade } = findCover(pages);
+  const found = findCover(pages);
+  const { area } = found;
+  /* Pre-Primary covers can leave the level off (Creative Activities): the folder import passes the level it expects */
+  const grade = Number.isInteger(found.grade) ? found.grade : gradeFallback;
   const titled = (v) => String(v || '').toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(And|Of)\b/g, (w) => w.toLowerCase());
-  const isLanguage = /^(english(\s+language)?(\s+activities)?|kiswahili(\s+language)?(\s+activities)?)$/i.test(String(area).trim());
+  const isLanguage = /^(english(\s+language)?(\s+activities)?|kiswahili(\s+language)?(\s+activities)?|language\s+activities)$/i.test(String(area).trim());
   const opts = { source, lessonsPerWeek, lessonMinutes, learningArea: isLanguage ? titled(String(area).replace(/\s+language(\s+activities)?$|\s+activities$/i, '')) : titled(area), grade };
   /* English and Kiswahili are written in themes, with one table per skill and no numbered sub-strands */
   if (isLanguage) {

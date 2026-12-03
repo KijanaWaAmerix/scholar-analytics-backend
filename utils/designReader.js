@@ -885,7 +885,7 @@ const readDesign = (pages, { source = '', lessonsPerWeek, lessonMinutes = 40, le
 const GRADE_WORDS = { SABA: 7, NANE: 8, TISA: 9 };
 const coverFrom = (cover) => {
   /* English: JUNIOR SCHOOL CURRICULUM DESIGN. Kiswahili: MTAALA WA DARAJA ... or MTAALA WA SHULE YA JUNIA */
-  const at = cover.findIndex((t) => /(JUNIOR\s+(SECONDARY\s+)?|PRIMARY\s+|(LOWER|UPPER)\s+PRIMARY\s+)SCHOOL\s+(EDUCATION\s+)?CURRICULUM\s+DESIGN|MTAALA\s*WA\s+(DARAJA|SHULE\s+YA\s+JUNI|SHULE\s+ZA\s+MSINGI)/i.test(t));
+  const at = cover.findIndex((t) => /(JUNIOR\s+(SECONDARY\s+)?|PRIMARY\s+|(LOWER|UPPER)\s+PRIMARY\s+)SCHOOL\s+(EDUCATION\s+)?CURRICULUM\s+DESIGN|PRE[\s-]*PRIMARY\s+EDUCATION\s+CURRICULUM\s+DESIGN|MTAALA\s*WA\s+(DARAJA|SHULE\s+YA\s+JUNI|SHULE\s+ZA\s+MSINGI)/i.test(t));
   let area = at >= 0 ? cover[at + 1] : '';
   /* Grade 1 CRE: the area is the line ABOVE "PRIMARY SCHOOL CURRICULUM DESIGN" */
   if (at > 0 && /CURRICULUM\s+DESIGN/i.test(cover[at]) && /^(GRADE)\b/i.test(String(area || ''))) {

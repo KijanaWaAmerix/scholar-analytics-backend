@@ -119,7 +119,7 @@ const validateDesign = (design) => {
   if (!design || typeof design !== 'object') return problems;
 
   need(typeof design.learning_area === 'string' && design.learning_area, 'Missing learning area.');
-  need(Number.isInteger(design.grade) && design.grade >= 0 && design.grade <= 9, 'Grade must be a number from 0 (Pre-Primary 1) to 9.');
+  need(Number.isInteger(design.grade) && design.grade >= -1 && design.grade <= 9, 'Grade must be a number from -1 (Pre-Primary 2) to 9.');
   need(Number.isInteger(design.lessons_per_week) && design.lessons_per_week > 0, 'Missing lessons per week.');
   need(Number.isInteger(design.lesson_minutes) && design.lesson_minutes > 0, 'Missing lesson minutes.');
   need(Array.isArray(design.strands) && design.strands.length > 0, 'No strands.');

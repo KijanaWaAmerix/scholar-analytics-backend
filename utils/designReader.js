@@ -901,6 +901,8 @@ const coverFrom = (cover) => {
   }
   /* Pre-Primary 1: "PRE PRIMARY I" / "PRE - PRIMARY 1" (grade 0 stands for PP1) */
   if (cover.some((t) => /^PRE[\s-]*PRIMARY\s*[-:]?\s*(1|I|ONE)\s*$/i.test(t.trim()))) return { area, grade: 0 };
+  /* Pre-Primary 2 is grade -1 */
+  if (cover.some((t) => /^PRE[\s-]*PRIMARY\s*[-:]?\s*(2|II|TWO)\s*$/i.test(t.trim()))) return { area, grade: -1 };
   const gradeLine = cover.find((t) => /^(GRADE|GREDI(\s+YA)?)\s*(\d|SABA|NANE|TISA)/i.test(t)) || '';
   const word = (gradeLine.match(/\b(SABA|NANE|TISA)\b/i) || [])[1];
   const grade = word ? GRADE_WORDS[word.toUpperCase()] : Number((gradeLine.match(/\d+/) || [])[0]);

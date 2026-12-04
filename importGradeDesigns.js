@@ -83,11 +83,19 @@ const fetchPdf = async (url) => {
         const nameSaysLevel = catalog.filePattern && new RegExp(catalog.filePattern, 'i').test(file.f);
         if (cover.grade !== gradeNumber && !(cover.grade === null && nameSaysLevel)) continue;
         const area = (cover.area || file.f.replace(/\.pdf$/i, '')).toLowerCase().replace(/[^a-z]/g, '');
-        const match = catalog.subjects.find((sub) => area.includes(sub.name.toLowerCase().replace(/[^a-z ]/g, '').split(' ')[0].slice(0, 5)));
+        const word = (sub) => sub.name.toLowerCase().replace(/[^a-z ]/g, '').split(' ')[0].slice(0, 5);
+        let match = catalog.subjects.find((sub) => area.includes(word(sub)));
+        /* Pre-Primary: a cover that names only the level ("PRE PRIMARY EDUCATION") is matched by its file name */
+        let byName = false;
+        if (!match && catalog.filePattern) {
+          const fileArea = file.f.replace(/\.pdf$/i, '').toLowerCase().replace(/[^a-z]/g, '');
+          match = catalog.subjects.find((sub) => fileArea.includes(word(sub)));
+          byName = !!match;
+        }
         if (!match) { console.log(`  skipped ${file.f}: cover says "${cover.area}", no subject in the list`); continue; }
         const key = `${catalog.grade}-${match.slug}`;
         if (fromFolder.has(key)) { console.log(`  skipped ${file.f}: a newer file for ${match.name} is already chosen`); continue; }
-        fromFolder.set(key, { buffer, name: file.f });
+        fromFolder.set(key, { buffer, name: file.f, areaHint: byName ? match.name : '' });
         console.log(`  ${file.f} -> ${match.name}`);
       } catch (err) {
         /* not a design (a scheme of work, a form...) */
@@ -116,9 +124,10 @@ const fetchPdf = async (url) => {
     /* 1. a PDF saved by hand, 2. the links */
     let pdf = null;
     let where = '';
+    let areaHint = '';
     const saved = path.join(pdfDir, `${key}.pdf`);
     if (fs.existsSync(saved)) { pdf = fs.readFileSync(saved); where = saved; console.log('  using your saved file'); }
-    else if (fromFolder.has(key)) { pdf = fromFolder.get(key).buffer; where = fromFolder.get(key).name; console.log(`  using ${where} from your folder`); }
+    else if (fromFolder.has(key)) { pdf = fromFolder.get(key).buffer; where = fromFolder.get(key).name; areaHint = fromFolder.get(key).areaHint; console.log(`  using ${where} from your folder`); }
     for (const url of pdf ? [] : subject.urls) {
       try {
         pdf = await fetchPdf(url);
@@ -139,6 +148,7 @@ const fetchPdf = async (url) => {
     try {
       const read = await designFromPdf(pdf, {
         gradeFallback: catalog.filePattern ? gradeNumber : undefined,
+        areaHint,
         source: `KICD ${catalog.levelName || 'Junior School'} Curriculum Design (${path.basename(where)})`,
         lessonsPerWeek: subject.lessonsPerWeek,
         lessonMinutes: catalog.lessonMinutes || 40,

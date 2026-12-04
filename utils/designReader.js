@@ -943,11 +943,12 @@ const coverOf = async (buffer) => {
  * The whole job for one PDF file: pages, cover page (learning area and grade),
  * tables. Returns { design, problems, notes }.
  */
-const designFromPdf = async (buffer, { source = '', lessonsPerWeek, lessonMinutes = 40, gradeFallback } = {}) => {
+const designFromPdf = async (buffer, { source = '', lessonsPerWeek, lessonMinutes = 40, gradeFallback, areaHint = '' } = {}) => {
   const pages = await extractPages(buffer);
   /* The cover page says: JUNIOR SCHOOL CURRICULUM DESIGN / <LEARNING AREA> / GRADE n */
   const found = findCover(pages);
-  const { area } = found;
+  /* The cover named only the level: the learning area is the one the file name gave */
+  const area = areaHint && !new RegExp(areaHint.toLowerCase().split(' ')[0].slice(0, 5), 'i').test(found.area || '') ? areaHint : found.area;
   /* Pre-Primary covers can leave the level off (Creative Activities): the folder import passes the level it expects */
   const grade = Number.isInteger(found.grade) ? found.grade : gradeFallback;
   const titled = (v) => String(v || '').toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(And|Of)\b/g, (w) => w.toLowerCase());

@@ -80,9 +80,19 @@ function buildLessonSequence(design, startSubStrand, endSubStrand, range = {}) {
 function buildCalendar(opts) {
   const {
     termStart, termEnd, halfTermStart, halfTermEnd,
-    holidays = [], lessonsPerDay = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 },
+    holidays = [],
     lessonsPerWeek,
   } = opts;
+  /* No timetable given: one lesson a day, and a learning area with more than 5 lessons a week (Creative Activities 7,
+     Creative Arts 6) gets its extra lessons on the first days of the week, so the week still holds all of them */
+  let { lessonsPerDay } = opts;
+  if (!lessonsPerDay) {
+    const total = Number.isInteger(lessonsPerWeek) && lessonsPerWeek > 5 ? lessonsPerWeek : 5;
+    const base = Math.floor(total / 5);
+    const extra = total % 5;
+    lessonsPerDay = {};
+    for (let d = 1; d <= 5; d++) lessonsPerDay[d] = base + (d <= extra ? 1 : 0);
+  }
 
   const start = parseDate(termStart);
   const end = parseDate(termEnd);

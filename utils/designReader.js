@@ -521,6 +521,13 @@ const outcomesOf = (lines) => {
     if (/^\(?[a-z]\)\s*/.test(ln.text)) items.push(ln.text.replace(/^\(?[a-z]\)\s*/, ''));
     else if (items.length) items[items.length - 1] += ' ' + ln.text;
   }
+  /* Pre-Primary 2 Creative Activities 6.1 numbers its outcomes "1.", "2." instead of lettering them */
+  if (!items.length) {
+    for (const ln of lines) {
+      if (/^\d{1,2}[.)]\s*\S/.test(ln.text)) items.push(ln.text.replace(/^\d{1,2}[.)]\s*/, ''));
+      else if (items.length) items[items.length - 1] += ' ' + ln.text;
+    }
+  }
   /* Some outcomes are bulleted instead of lettered (Grade 2 English 9.4): take them from the first bullet on */
   if (!items.length) {
     const first = lines.findIndex((l) => l.bullet);

@@ -144,11 +144,13 @@ const pickItems = (items, n, total) => {
 /* A lesson carries at least three outcomes in the order the KICD guidance gives:
    knowledge, then skills (two content outcomes taken from this lesson's part of the
    sub-strand), then the attitude / value outcome ("appreciate ...", "show interest in ..."). */
-const ATTITUDE = /^(to\s+)?(appreciate|value|show\s+(interest|appreciation|concern|awareness)|develop\s+(interest|appreciation|a\s+sense|love)|take\s+(pride|interest)|enjoy|embrace|promote|acknowledge)\b/i;
+const ATTITUDE = /^(to\s+)?(appreciate|value|demonstrate\s+(responsibility|respect|care|concern|commitment)|show\s+(interest|appreciation|concern|awareness)|develop\s+(interest|appreciation|a\s+sense|love)|take\s+(pride|interest)|enjoy|embrace|promote|acknowledge)\b/i;
 const pickOutcomes = (items, n, total) => {
   const all = (items || []).filter(Boolean);
-  const attitude = all.filter((o) => ATTITUDE.test(String(o).trim()));
-  const content  = all.filter((o) => !ATTITUDE.test(String(o).trim()));
+  let attitude = all.filter((o) => ATTITUDE.test(String(o).trim()));
+  /* no obvious attitude outcome ("demonstrate responsibility ..."): the design's last outcome plays that part */
+  if (!attitude.length && all.length >= 3) attitude = [all[all.length - 1]];
+  const content  = all.filter((o) => !attitude.includes(o));
   if (!content.length) return pickItems(all, n, total);
   const k = content.length;
   const start = Math.floor(((n - 1) * k) / total);

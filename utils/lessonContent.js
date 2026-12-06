@@ -141,6 +141,25 @@ const pickItems = (items, n, total) => {
   return items.length ? [items[(n - 1) % items.length]] : [];
 };
 
+/* A lesson carries at least three outcomes in the order the KICD guidance gives:
+   knowledge, then skills (two content outcomes taken from this lesson's part of the
+   sub-strand), then the attitude / value outcome ("appreciate ...", "show interest in ..."). */
+const ATTITUDE = /^(to\s+)?(appreciate|value|show\s+(interest|appreciation|concern|awareness)|develop\s+(interest|appreciation|a\s+sense|love)|take\s+(pride|interest)|enjoy|embrace|promote|acknowledge)\b/i;
+const pickOutcomes = (items, n, total) => {
+  const all = (items || []).filter(Boolean);
+  const attitude = all.filter((o) => ATTITUDE.test(String(o).trim()));
+  const content  = all.filter((o) => !ATTITUDE.test(String(o).trim()));
+  if (!content.length) return pickItems(all, n, total);
+  const k = content.length;
+  const start = Math.floor(((n - 1) * k) / total);
+  let end = Math.floor((n * k) / total);
+  end = Math.max(end, Math.min(k, start + 2));          /* two content outcomes, more when the share is bigger */
+  let chosen = content.slice(start, end);
+  if (chosen.length < 2 && k >= 2) chosen = content.slice(Math.max(0, k - 2));
+  const tail = attitude.length ? [attitude[(n - 1) % attitude.length]] : [];
+  return [...chosen, ...tail];
+};
+
 const { resourcesFor } = require('./resourceFallback');
 
 const buildFallback = ({ design, subStrandId, lessonNo, lang = languageFor(design) }) => {
@@ -150,7 +169,7 @@ const buildFallback = ({ design, subStrandId, lessonNo, lang = languageFor(desig
   const total = sub.lessons || 1;
 
   const scope       = sub.scope || [];
-  const outcomes    = pickItems(sub.outcomes || [], lessonNo, total);
+  const outcomes    = pickOutcomes(sub.outcomes || [], lessonNo, total);
   const experiences = pickItems(sub.experiences || [], lessonNo, total);
   const focusItem   = pickItems(scope, lessonNo, total)[0] || sub.name;
   /* The sub-strand's own resources and assessment methods (from the design's appendix) come first */
@@ -715,5 +734,5 @@ const createLessonEngine = ({ ai = null, store = null, sleep = defaultSleep } = 
 
 module.exports = {
   MAX_BATCH, LABELS, languageFor, findSubStrand, cleanText, cleanLesson,
-  buildFallback, buildFromNotes, groupLessons, mergeFallbacks, noteItems, matchNotes, createLessonEngine, outlinePrompt, lessonsPrompt,
+  buildFallback, pickOutcomes, buildFromNotes, groupLessons, mergeFallbacks, noteItems, matchNotes, createLessonEngine, outlinePrompt, lessonsPrompt,
 };

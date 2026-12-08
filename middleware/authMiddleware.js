@@ -58,6 +58,17 @@ exports.protect = async (req, res, next) => {
       });
     }
 
+    /* A librarian account reaches the library and nothing else: no marks, no students, no schemes */
+    if (user.role === 'librarian') {
+      const base = String(req.baseUrl || '');
+      if (!base.startsWith('/api/library') && !base.startsWith('/api/auth')) {
+        return res.status(403).json({
+          success: false,
+          message: 'This account can only use the library.',
+        });
+      }
+    }
+
     /* Attach user to request */
     req.user = user;
     next();

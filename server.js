@@ -157,6 +157,7 @@ app.use('/api/analytics',  require('./routes/analyticsRoutes'));
 app.use('/api/schemes',    require('./routes/schemeRoutes'));
 app.use('/api/papers',     require('./routes/paperRoutes'));
 app.use('/api/sms',        require('./routes/smsRoutes'));
+app.use('/api/library',    require('./routes/libraryRoutes'));
 app.use('/api/users',      require('./routes/userRoutes'));
 app.use('/api/superadmin', require('./routes/superAdminRoutes'));
 

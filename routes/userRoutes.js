@@ -10,6 +10,7 @@ const router  = express.Router();
 const {
   getSchoolUsers,
   createTeacher,
+  createLibrarian,
   updateTeacher,
   toggleTeacher,
   resetTeacherPassword,
@@ -24,6 +25,7 @@ router.use(protect, checkSchool, authorize('admin'));
 
 router.get ('/',                      getSchoolUsers);
 router.post('/teachers',              createTeacher);
+router.post('/librarians',            createLibrarian);
 router.put ('/:id',                   updateTeacher);
 router.patch('/:id/toggle',           toggleTeacher);
 router.post('/:id/reset-password',    resetTeacherPassword);

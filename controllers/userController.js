@@ -59,7 +59,7 @@ const findOwnTeacher = async (req, res) => {
   const teacher = await User.findOne({
     _id   : req.params.id,
     school: req.user.school,
-    role  : 'teacher',
+    role  : { $in: ['teacher', 'librarian'] },
   });
 
   if (!teacher) {
@@ -93,7 +93,7 @@ exports.getSchoolUsers = async (req, res, next) => {
 
     const users = await User.find({
       school: req.user.school,
-      role  : { $in: ['admin', 'teacher'] },
+      role  : { $in: ['admin', 'teacher', 'librarian'] },
     })
       .select(PUBLIC_FIELDS)
       .sort({ role: 1, fullName: 1 })
@@ -111,9 +111,16 @@ exports.getSchoolUsers = async (req, res, next) => {
    If no password is sent, a strong one is generated.
    The plain password is returned ONCE so the admin can hand it over.
 ══════════════════════════════════════════════════════════ */
-exports.createTeacher = async (req, res, next) => {
+const createStaff = (role, label, limit) => async (req, res, next) => {
   try {
     if (!schoolOnly(req, res)) return;
+
+    if (limit && await User.countDocuments({ school: req.user.school, role }) >= limit) {
+      return res.status(400).json({
+        success: false,
+        message: `A school can have at most ${limit} ${label} accounts.`,
+      });
+    }
 
     const fullName = String(req.body.fullName || '').trim();
     const email    = String(req.body.email    || '').toLowerCase().trim();
@@ -123,7 +130,7 @@ exports.createTeacher = async (req, res, next) => {
     if (!fullName || !email) {
       return res.status(400).json({
         success: false,
-        message: 'Teacher name and email are required.',
+        message: `${label[0].toUpperCase()}${label.slice(1)} name and email are required.`,
       });
     }
     if (!EMAIL_RE.test(email)) {
@@ -156,7 +163,7 @@ exports.createTeacher = async (req, res, next) => {
       email,
       phone,
       password,
-      role          : 'teacher',
+      role,
       school        : req.user.school,
       isActive      : true,
       isAccountSetup: true,       // can sign in straight away
@@ -164,7 +171,7 @@ exports.createTeacher = async (req, res, next) => {
 
     res.status(201).json({
       success    : true,
-      message    : `Teacher account created for ${fullName}.`,
+      message    : `${label[0].toUpperCase()}${label.slice(1)} account created for ${fullName}.`,
       user       : publicUser(teacher),
       credentials: { email, password, generated },
     });
@@ -172,6 +179,9 @@ exports.createTeacher = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.createTeacher   = createStaff('teacher', 'teacher');
+exports.createLibrarian = createStaff('librarian', 'librarian', 2);   /* two per school */
 
 /* ══════════════════════════════════════════════════════════
    3. EDIT TEACHER  — PUT /api/users/:id

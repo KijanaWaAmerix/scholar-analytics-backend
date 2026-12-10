@@ -38,11 +38,19 @@ const getEngine = () => {
 const designCache = new Map();
 const DESIGN_TTL = 10 * 60 * 1000;
 
-const loadDesign = async (key) => {
-  if (typeof key !== 'string' || !DESIGN_KEY.test(key)) return null;
-  const hit = designCache.get(key);
-  if (hit && hit.until > Date.now()) return hit.design;
+const inflight = new Map();   /* two requests for the same design share one storage read */
 
+const loadDesign = (key) => {
+  if (typeof key !== 'string' || !DESIGN_KEY.test(key)) return Promise.resolve(null);
+  const hit = designCache.get(key);
+  if (hit && hit.until > Date.now()) return Promise.resolve(hit.design);
+  if (inflight.has(key)) return inflight.get(key);
+  const run = readDesign(key).finally(() => inflight.delete(key));
+  inflight.set(key, run);
+  return run;
+};
+
+const readDesign = async (key) => {
   let design = null;
   const store = getContentStore();
   if (store) {
@@ -69,42 +77,75 @@ const isRealDate = (value) => {
             scheme starts and ends
    @access  Admin, Teacher
 ══════════════════════════════════════════════════════════ */
+/* The list is the same for everybody, so build it once, load the designs
+   several at a time, and keep it for a few minutes. A restart no longer
+   makes the first teacher wait for every design to be read one by one. */
+const LIST_TTL = 5 * 60 * 1000;
+let listCache = { until: 0, value: null, promise: null };
+
+const buildDesignList = async () => {
+  const keys = new Set(Object.keys(designs));
+  const store = getContentStore();
+  let storageProblem = '';
+  if (store) {
+    try { (await store.listDesignKeys()).forEach((k) => keys.add(k)); }
+    catch (err) { console.error('Design list failed:', err.message); storageProblem = err.message; }
+  } else {
+    storageProblem = 'Storage is not set up on the server (the STORAGE_* settings are missing).';
+  }
+
+  const sorted = [...keys].sort();
+  const loaded = new Array(sorted.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < sorted.length) {
+      const i = next++;
+      loaded[i] = await loadDesign(sorted[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+
+  const list = [];
+  sorted.forEach((key, i) => {
+    const design = loaded[i];
+    if (!design || !Array.isArray(design.strands)) return;
+    list.push({
+      key,
+      grade           : design.grade,
+      learningArea    : design.learning_area,
+      lessonsPerWeek  : design.lessons_per_week,
+      lessonMinutes   : design.lesson_minutes,
+      source          : design.source,
+      subStrands      : design.strands.flatMap((strand) =>
+        strand.sub_strands.map((sub) => ({
+          id         : sub.id,
+          name       : sub.name,
+          strandId   : strand.id,
+          strand     : strand.name,
+          lessons    : sub.lessons,
+        }))
+      ),
+    });
+  });
+  return { list, storageProblem };
+};
+
+const designList = () => {
+  if (listCache.value && listCache.until > Date.now()) return Promise.resolve(listCache.value);
+  if (listCache.promise) return listCache.promise;
+  listCache.promise = buildDesignList()
+    .then((value) => {
+      /* a storage hiccup is not remembered for long */
+      listCache = { until: Date.now() + (value.storageProblem ? 15 * 1000 : LIST_TTL), value, promise: null };
+      return value;
+    })
+    .catch((err) => { listCache.promise = null; throw err; });
+  return listCache.promise;
+};
+
 const getDesigns = async (req, res, next) => {
   try {
-    /* Designs shipped in the code plus every design uploaded to storage */
-    const keys = new Set(Object.keys(designs));
-    const store = getContentStore();
-    let storageProblem = '';
-    if (store) {
-      try { (await store.listDesignKeys()).forEach((k) => keys.add(k)); }
-      catch (err) { console.error('Design list failed:', err.message); storageProblem = err.message; }
-    } else {
-      storageProblem = 'Storage is not set up on the server (the STORAGE_* settings are missing).';
-    }
-
-    const list = [];
-    for (const key of [...keys].sort()) {
-      const design = await loadDesign(key);
-      if (!design || !Array.isArray(design.strands)) continue;
-      list.push({
-        key,
-        grade           : design.grade,
-        learningArea    : design.learning_area,
-        lessonsPerWeek  : design.lessons_per_week,
-        lessonMinutes   : design.lesson_minutes,
-        source          : design.source,
-        subStrands      : design.strands.flatMap((strand) =>
-          strand.sub_strands.map((sub) => ({
-            id         : sub.id,
-            name       : sub.name,
-            strandId   : strand.id,
-            strand     : strand.name,
-            lessons    : sub.lessons,
-          }))
-        ),
-      });
-    }
-
+    const { list, storageProblem } = await designList();
     res.status(200).json({ success: true, count: list.length, designs: list, storageProblem });
   } catch (error) {
     next(error);
@@ -299,4 +340,4 @@ const getTopics = async (req, res, next) => {
   }
 };
 
-module.exports = { getTopics, getDesigns, previewScheme, getContent, resetContent, getStatus, loadDesign, getContentStore };
+module.exports = { designList, getTopics, getDesigns, previewScheme, getContent, resetContent, getStatus, loadDesign, getContentStore };

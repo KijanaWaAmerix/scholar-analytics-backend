@@ -264,6 +264,11 @@ const server = app.listen(PORT, () => {
 });
 
 /* Handle unhandled promise rejections */
+/* Read the design list into memory now, so the first teacher after a restart does not wait for it */
+setTimeout(() => {
+  try { require('./controllers/schemeController').designList().catch(() => {}); } catch (e) { /* not critical */ }
+}, 3000);
+
 process.on('unhandledRejection', (err) => {
   console.error('Unhandled Rejection:', err.message);
   server.close(() => process.exit(1));

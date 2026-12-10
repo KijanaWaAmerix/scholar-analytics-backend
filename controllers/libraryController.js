@@ -2,9 +2,10 @@
    SCHOLAR ANALYTICS — Library controller
    File: backend/controllers/libraryController.js
 
-   Librarian: issues numbered books to a class, receives them back
-              and counts issued versus returned.
-   Teacher / admin: gives numbered copies to learners and sends them back.
+   Librarian: issues books (a name and a count) to a class, receives them
+              back, prints the lists and the not-returned list.
+   Teacher / admin: writes each book's number as he gives it to one or two
+              learners, and ticks the books that came back.
    Every file path is built here from the signed-in school.
 ═══════════════════════════════════════════════════════════ */
 
@@ -94,44 +95,33 @@ exports.overview = async (req, res, next) => {
   } catch (err) { fail(res, err, next); }
 };
 
-/* ───── Librarian: issue books to a class ───── */
+/* ───── Librarian: issue books to a class (a name and a count) ───── */
 exports.issue = async (req, res, next) => {
   try {
     const objects = store(res); if (!objects) return;
     const sc = await scope(req, res); if (!sc) return;
-    const numbers = lib.makeNumbers(req.body);   /* validates prefix / year / range or a typed list */
-    const out = await lib.mutate(objects, sc.key, (file) => lib.issueBatch(file, { title: req.body.title, numbers: { numbers }, by: who(req) }));
+    const out = await lib.mutate(objects, sc.key, (file) => lib.issue(file, { title: req.body.title, count: req.body.count, by: who(req) }));
     res.status(201).json({ success: true, message: `${out.added} books issued to ${sc.cls.name} ${sc.subject.name}.`, batch: view(out.batch) });
   } catch (err) { fail(res, err, next); }
 };
 
-exports.addCopies = async (req, res, next) => {
+exports.setCount = async (req, res, next) => {
   try {
     const objects = store(res); if (!objects) return;
     const sc = await scope(req, res); if (!sc) return;
-    const numbers = lib.makeNumbers(req.body);
-    const out = await lib.mutate(objects, sc.key, (file) => lib.addCopies(file, { batchId: req.params.batchId, numbers: { numbers } }));
-    res.json({ success: true, message: 'Books added.', batch: view(out.batch) });
+    const out = await lib.mutate(objects, sc.key, (file) => lib.setCount(file, { batchId: req.params.batchId, count: req.body.count }));
+    res.json({ success: true, message: 'Count updated.', batch: view(out.batch) });
   } catch (err) { fail(res, err, next); }
 };
 
-exports.removeCopy = async (req, res, next) => {
-  try {
-    const objects = store(res); if (!objects) return;
-    const sc = await scope(req, res); if (!sc) return;
-    await lib.mutate(objects, sc.key, (file) => lib.removeCopy(file, { batchId: req.params.batchId, no: req.body.no }));
-    res.json({ success: true, message: 'Removed.' });
-  } catch (err) { fail(res, err, next); }
-};
-
-/* ───── Librarian: books are back and counted / not really back ───── */
+/* ───── Librarian: books are back and checked / not really back ───── */
 exports.receive = async (req, res, next) => {
   try {
     const objects = store(res); if (!objects) return;
     const sc = await scope(req, res); if (!sc) return;
-    const out = await lib.mutate(objects, sc.key, (file) => lib.receive(file, { batchId: req.params.batchId, numbers: req.body.numbers, by: who(req) }));
+    const out = await lib.mutate(objects, sc.key, (file) => lib.receive(file, { batchId: req.params.batchId, loanIds: req.body.loanIds, by: who(req) }));
     const s = lib.summarize(out.batch);
-    res.json({ success: true, message: `${out.received} received. ${s.received} of ${s.total} are back.`, batch: view(out.batch) });
+    res.json({ success: true, message: `${out.received} received. ${s.returned} of ${s.learners} learners have returned their books.`, batch: view(out.batch) });
   } catch (err) { fail(res, err, next); }
 };
 
@@ -139,22 +129,22 @@ exports.reject = async (req, res, next) => {
   try {
     const objects = store(res); if (!objects) return;
     const sc = await scope(req, res); if (!sc) return;
-    await lib.mutate(objects, sc.key, (file) => lib.reject(file, { batchId: req.params.batchId, numbers: req.body.numbers, note: req.body.note }));
+    await lib.mutate(objects, sc.key, (file) => lib.reject(file, { batchId: req.params.batchId, loanIds: req.body.loanIds, note: req.body.note }));
     res.json({ success: true, message: 'Sent back to the teacher.' });
   } catch (err) { fail(res, err, next); }
 };
 
-/* ───── Teacher: see the books issued to this class and subject ───── */
+/* ───── Teacher: the books issued to this class and subject ───── */
 exports.getShelf = async (req, res, next) => {
   try {
     const objects = store(res); if (!objects) return;
     const sc = await scope(req, res); if (!sc) return;
     const file = lib.normalise(await objects.getJson(sc.key));
-    res.json({ success: true, class: sc.cls.name, subject: sc.subject.name, maxHolders: lib.MAX_HOLDERS, batches: file.batches.filter((b) => !b.completedOn).map(view) });
+    res.json({ success: true, class: sc.cls.name, subject: sc.subject.name, maxHolders: lib.MAX_HOLDERS, batches: file.batches.map(view) });
   } catch (err) { fail(res, err, next); }
 };
 
-/* POST .../batches/:batchId/give   body: { studentIds: [one or two], copyNo? } */
+/* POST .../batches/:batchId/give   body: { studentIds: [one or two], code } */
 exports.give = async (req, res, next) => {
   try {
     const objects = store(res); if (!objects) return;
@@ -167,20 +157,16 @@ exports.give = async (req, res, next) => {
     if (found.length !== new Set(ids).size) return res.status(400).json({ success: false, message: 'Every learner must be in this class.' });
     const students = ids.map((id) => ({ id, name: found.find((s) => String(s._id) === id).fullName }));
 
-    const out = await lib.mutate(objects, sc.key, (file) => lib.give(file, {
-      batchId: req.params.batchId, students, copyNo: req.body.copyNo ? String(req.body.copyNo) : '', by: who(req),
-    }));
-    res.status(201).json({ success: true, message: `${out.copy.no} given.`, copy: out.copy });
+    const out = await lib.mutate(objects, sc.key, (file) => lib.give(file, { batchId: req.params.batchId, students, code: req.body.code, by: who(req) }));
+    res.status(201).json({ success: true, message: `${out.loans[0].code} given.`, loans: out.loans });
   } catch (err) { fail(res, err, next); }
 };
 
-exports.undoGive = async (req, res, next) => {
+exports.undo = async (req, res, next) => {
   try {
     const objects = store(res); if (!objects) return;
     const sc = await scope(req, res); if (!sc) return;
-    await lib.mutate(objects, sc.key, (file) => lib.undoGive(file, {
-      batchId: req.params.batchId, no: req.body.no, studentId: req.body.studentId, by: who(req), isAdmin: req.user.role === 'admin',
-    }));
+    await lib.mutate(objects, sc.key, (file) => lib.undo(file, { batchId: req.params.batchId, loanId: req.body.loanId, by: who(req), isAdmin: req.user.role === 'admin' }));
     res.json({ success: true, message: 'Removed.' });
   } catch (err) { fail(res, err, next); }
 };
@@ -189,7 +175,65 @@ exports.sendBack = async (req, res, next) => {
   try {
     const objects = store(res); if (!objects) return;
     const sc = await scope(req, res); if (!sc) return;
-    const out = await lib.mutate(objects, sc.key, (file) => lib.sendBack(file, { batchId: req.params.batchId, numbers: req.body.numbers, by: who(req) }));
-    res.json({ success: true, message: `${out.sent} book(s) sent to the librarian to check.` });
+    const out = await lib.mutate(objects, sc.key, (file) => lib.sendBack(file, { batchId: req.params.batchId, loanIds: req.body.loanIds, by: who(req) }));
+    res.json({ success: true, message: `${out.sent} sent to the librarian to check.` });
+  } catch (err) { fail(res, err, next); }
+};
+
+/* ───── Printed lists. The soft copy is saved in B2 and can be opened again any time. ─────
+   POST .../batches/:batchId/snapshot   body: { kind: 'issued' | 'lost' }  (librarian, teacher, admin)
+   The list is built here from the stored data, never from what the browser sends. */
+exports.snapshot = async (req, res, next) => {
+  try {
+    const objects = store(res); if (!objects) return;
+    const sc = await scope(req, res); if (!sc) return;
+    const kind = req.body.kind === 'lost' ? 'lost' : 'issued';
+    const file = lib.normalise(await objects.getJson(sc.key));
+    const batch = file.batches.find((b) => b.id === req.params.batchId);
+    if (!batch) return res.status(404).json({ success: false, message: 'That book batch was not found.' });
+
+    const now = new Date();
+    const data = {
+      kind,
+      createdOn: now.toISOString(),
+      createdBy: req.user.fullName || '',
+      role: req.user.role,
+      className: sc.cls.name,
+      subjectName: sc.subject.name,
+      title: batch.title,
+      summary: lib.summarize(batch),
+      rows: kind === 'lost' ? lib.notReturned(batch) : lib.sheetRows(batch),
+    };
+    const slug = `${now.toISOString().slice(0, 10)}-${kind}-${String(sc.cls.name + '-' + sc.subject.name + '-' + batch.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)}-${now.getTime().toString(36)}`;
+    await objects.putJson(lib.snapshotKey(req.user.school, slug), data);
+    res.status(201).json({ success: true, name: slug, snapshot: data });
+  } catch (err) { fail(res, err, next); }
+};
+
+/* GET /api/library/saved   (librarian: every saved list, newest first) */
+exports.listSaved = async (req, res, next) => {
+  try {
+    const objects = store(res); if (!objects) return;
+    const prefix = `library-saved/${req.user.school}/`;
+    const keys = (await objects.list(prefix, 500)).filter((k) => k.endsWith('.json')).sort().reverse().slice(0, 100);
+    const files = await Promise.all(keys.map((k) => objects.getJson(k).catch(() => null)));
+    const saved = [];
+    keys.forEach((k, i) => {
+      const d = files[i];
+      if (!d) return;
+      saved.push({ name: k.slice(prefix.length).replace(/\.json$/, ''), kind: d.kind, createdOn: d.createdOn, className: d.className, subjectName: d.subjectName, title: d.title, count: (d.rows || []).length });
+    });
+    res.json({ success: true, saved });
+  } catch (err) { fail(res, err, next); }
+};
+
+exports.getSaved = async (req, res, next) => {
+  try {
+    const objects = store(res); if (!objects) return;
+    const name = String(req.params.name || '');
+    if (!/^[a-z0-9-]{1,140}$/.test(name)) return res.status(400).json({ success: false, message: 'Not a saved list.' });
+    const data = await objects.getJson(lib.snapshotKey(req.user.school, name));
+    if (!data) return res.status(404).json({ success: false, message: 'That saved list was not found.' });
+    res.json({ success: true, snapshot: data });
   } catch (err) { fail(res, err, next); }
 };

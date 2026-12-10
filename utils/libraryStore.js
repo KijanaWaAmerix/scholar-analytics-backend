@@ -7,19 +7,17 @@
 
      { version, batches: [ batch ] }
 
-   The librarian ISSUES A BATCH of numbered books to a class:
-     "Top Scholar Maths — 35 books — MAT 1/2023 … MAT 35/2023"
+   The librarian ISSUES BOOKS: a book name and a count
+     "Scholar Maths Grade 7 — 35 books"
+   The teacher GIVES a book to one or two learners and WRITES THE BOOK
+   NUMBER from the book itself (for example MAT 24/2025). Two learners can
+   share one book number. The number of different book numbers given can
+   never be more than the count issued.
+   At the end of the year the teacher TICKS the books that came back; the
+   librarian checks them (RECEIVE) and can print or download the list of
+   learners who did not return their books. That list is the "lost" list.
 
-   The teacher GIVES a numbered copy to one or two learners.
-   The teacher SENDS BACK copies; the librarian RECEIVES them by number.
-   A copy that is received clears its learners from the app (kept in the
-   copy's past list). A copy can be shared by two learners at most.
-
-   Copy status:
-     issued         with the teacher, nobody holds it yet
-     allocated      one or two learners hold it
-     return_pending the teacher sent it back, the librarian has not checked it
-     received       the librarian has it back
+   Loan status:  out → pending (teacher ticked it) → returned (librarian)
 
    Everything here works on plain objects, so it is easy to test.
 ═══════════════════════════════════════════════════════════ */
@@ -27,7 +25,7 @@
 const crypto = require('crypto');
 
 const MAX_HOLDERS = 2;
-const MAX_COPIES  = 500;
+const MAX_COUNT   = 1000;
 
 const fail = (code, message, extra = {}) => Object.assign(new Error(message), { code, status: 400, ...extra });
 const missing = (message) => Object.assign(new Error(message), { code: 'MISSING', status: 404 });
@@ -36,6 +34,9 @@ const keyOf = (title) =>
   String(title || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 const cleanTitle = (title) => String(title || '').replace(/\s+/g, ' ').trim();
 
+/* "mat 24 / 2025" and "MAT 24/2025" are the same book */
+const cleanCode = (code) => String(code || '').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').trim().toUpperCase();
+
 const emptyFile = () => ({ version: 0, batches: [] });
 
 const normalise = (file) => {
@@ -43,105 +44,64 @@ const normalise = (file) => {
   return { version: Number(f.version) || 0, batches: Array.isArray(f.batches) ? f.batches : [] };
 };
 
-/* "MAT 24/2023" — a prefix, a running number and an optional year */
-const numberText = (prefix, n, year) => `${prefix} ${n}${year ? `/${year}` : ''}`;
-
-const makeNumbers = ({ prefix, year, from, to, numbers }) => {
-  if (Array.isArray(numbers) && numbers.length) {
-    const list = numbers.map((x) => String(x || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
-    if (list.some((x) => x.length > 24)) throw fail('NUMBER', 'A book number is too long.');
-    return list;
-  }
-  const pre = String(prefix || '').trim().toUpperCase();
-  if (!/^[A-Z0-9]{1,8}$/.test(pre)) throw fail('NUMBER', 'Write the book code, for example MAT.');
-  const yr = String(year || '').trim();
-  if (yr && !/^\d{4}$/.test(yr)) throw fail('NUMBER', 'The year must be 4 digits, for example 2023.');
-  const a = Number(from), b = Number(to);
-  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a) throw fail('NUMBER', 'Write the first and last book number.');
-  if (b - a + 1 > MAX_COPIES) throw fail('NUMBER', `At most ${MAX_COPIES} books at a time.`);
-  const out = [];
-  for (let n = a; n <= b; n++) out.push(numberText(pre, n, yr));
-  return out;
-};
-
-const numKey = (no) => String(no).toUpperCase().replace(/\s+/g, ' ');
-
-const newCopy = (no) => ({ no, status: 'issued', holders: [], past: [] });
-
-const status = (copy) => (copy.holders.length ? 'allocated' : 'issued');
-
 const findBatch = (f, id) => {
   const b = f.batches.find((x) => x.id === id);
   if (!b) throw missing('That book batch was not found.');
   return b;
 };
-const findCopy = (b, no) => {
-  const c = b.copies.find((x) => numKey(x.no) === numKey(no));
-  if (!c) throw missing(`Book ${no} is not in this batch.`);
-  return c;
+
+const codesIn = (batch) => new Set(batch.loans.map((l) => l.code));
+
+const parseCount = (count) => {
+  const n = Number(count);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_COUNT) throw fail('COUNT', `Write how many books are issued (1 to ${MAX_COUNT}).`);
+  return n;
 };
 
-/* Librarian: issue books to a class. If the same title is still out, the new copies join it. */
-const issueBatch = (file, { title, numbers, by }, now = new Date()) => {
+/* Librarian: issue books to a class. Issuing the same book again adds to its count. */
+const issue = (file, { title, count, by }, now = new Date()) => {
   const f = normalise(file);
   const bookTitle = cleanTitle(title);
   const key = keyOf(bookTitle);
   if (bookTitle.length < 2 || !key) throw fail('TITLE', 'Write the name of the book.');
   if (bookTitle.length > 120) throw fail('TITLE', 'The book name is too long.');
-  const list = makeNumbers(numbers);
-  if (new Set(list.map(numKey)).size !== list.length) throw fail('DUPLICATE', 'The same book number appears twice.');
+  const n = parseCount(count);
 
-  let batch = f.batches.find((b) => b.key === key && !b.completedOn);
+  let batch = f.batches.find((b) => b.key === key && !b.closedOn);
   if (batch) {
-    const have = new Set(batch.copies.map((c) => numKey(c.no)));
-    const clash = list.filter((x) => have.has(numKey(x)));
-    if (clash.length) throw fail('DUPLICATE', `Already issued: ${clash.slice(0, 5).join(', ')}.`);
-    if (batch.copies.length + list.length > MAX_COPIES) throw fail('NUMBER', `At most ${MAX_COPIES} books in one batch.`);
-    batch.copies.push(...list.map(newCopy));
+    if (batch.count + n > MAX_COUNT) throw fail('COUNT', `At most ${MAX_COUNT} books in one batch.`);
+    batch.count += n;
   } else {
     batch = {
       id: crypto.randomBytes(5).toString('hex'),
-      title: bookTitle, key,
+      title: bookTitle, key, count: n,
       issuedOn: now.toISOString(),
       issuedBy: String(by.id), issuedByName: String(by.name),
-      copies: list.map(newCopy),
+      loans: [],
     };
     f.batches.push(batch);
   }
-  return { file: f, batch, added: list.length };
+  return { file: f, batch, added: n };
 };
 
-const addCopies = (file, { batchId, numbers }) => {
+/* Librarian: correct the count (never below the numbers already given out) */
+const setCount = (file, { batchId, count }) => {
   const f = normalise(file);
   const batch = findBatch(f, batchId);
-  const list = makeNumbers(numbers);
-  const have = new Set(batch.copies.map((c) => numKey(c.no)));
-  const clash = list.filter((x) => have.has(numKey(x)));
-  if (clash.length) throw fail('DUPLICATE', `Already issued: ${clash.slice(0, 5).join(', ')}.`);
-  if (batch.copies.length + list.length > MAX_COPIES) throw fail('NUMBER', `At most ${MAX_COPIES} books in one batch.`);
-  batch.copies.push(...list.map(newCopy));
-  delete batch.completedOn;
+  const n = parseCount(count);
+  const used = codesIn(batch).size;
+  if (n < used) throw fail('COUNT', `${used} different book numbers have already been given out, so the count cannot be less than ${used}.`);
+  batch.count = n;
   return { file: f, batch };
 };
 
-/* Librarian: a copy was issued by mistake (only while nobody holds it) */
-const removeCopy = (file, { batchId, no }) => {
+/* Teacher: give a book (with its written number) to one or two learners */
+const give = (file, { batchId, students, code, by }, now = new Date()) => {
   const f = normalise(file);
   const batch = findBatch(f, batchId);
-  const copy = findCopy(batch, no);
-  if (copy.holders.length || copy.status === 'return_pending') throw fail('STATE', 'Learners still hold this book. Receive it first.');
-  batch.copies = batch.copies.filter((c) => c !== copy);
-  if (!batch.copies.length) f.batches = f.batches.filter((b) => b !== batch);
-  return { file: f };
-};
-
-const numericTail = (no) => Number((String(no).match(/(\d+)(?:\s*\/\s*\d{4})?\s*$/) || [])[1]) || 0;
-
-/* Teacher: give a copy to one or two learners. With no copy number, the next free copy is used. */
-const give = (file, { batchId, students, copyNo, by }, now = new Date()) => {
-  const f = normalise(file);
-  const batch = findBatch(f, batchId);
-  if (batch.completedOn) throw fail('STATE', 'All books of this batch are already back with the librarian.');
+  const no = cleanCode(code);
+  if (no.length < 1) throw fail('CODE', 'Write the number printed on the book.');
+  if (no.length > 24) throw fail('CODE', 'The book number is too long.');
 
   const list = Array.isArray(students) ? students : [];
   if (!list.length) throw fail('STUDENT', 'Choose the learner.');
@@ -149,114 +109,110 @@ const give = (file, { batchId, students, copyNo, by }, now = new Date()) => {
   if (new Set(list.map((s) => String(s.id))).size !== list.length) throw fail('DUPLICATE', 'The same learner was chosen twice.');
 
   for (const s of list) {
-    const has = batch.copies.find((c) => c.holders.some((h) => h.studentId === String(s.id)));
-    if (has) throw fail('ALREADY_HAS', `${s.name} already has ${has.no}.`);
+    const has = batch.loans.find((l) => l.studentId === String(s.id) && l.status !== 'returned');
+    if (has) throw fail('ALREADY_HAS', `${s.name} already has ${has.code}.`);
   }
 
-  let copy;
-  if (copyNo) {
-    copy = findCopy(batch, copyNo);
-  } else {
-    copy = batch.copies
-      .filter((c) => c.status === 'issued' && !c.holders.length)
-      .sort((a, b) => numericTail(a.no) - numericTail(b.no))[0];
-    if (!copy) throw fail('NONE_FREE', 'There is no free copy left. All books of this batch are with learners.');
+  const holders = batch.loans.filter((l) => l.code === no && l.status !== 'returned');
+  if (holders.length + list.length > MAX_HOLDERS) {
+    const names = holders.map((l) => l.studentName).join(' and ');
+    throw fail('FULL', `${no} is already with ${names}. A book can be shared by ${MAX_HOLDERS} learners at most.`, { holders: holders.map((l) => l.studentName) });
   }
-  if (copy.status === 'return_pending' || copy.status === 'received') throw fail('STATE', `${copy.no} has been sent back to the librarian.`);
-  if (copy.holders.length + list.length > MAX_HOLDERS) {
-    const names = copy.holders.map((h) => h.studentName).join(' and ');
-    throw fail('FULL', `${copy.no} is already with ${names}. A book can be shared by ${MAX_HOLDERS} learners at most.`, { holders: copy.holders.map((h) => h.studentName) });
+  if (!codesIn(batch).has(no) && codesIn(batch).size >= batch.count) {
+    throw fail('ALL_GIVEN', `All ${batch.count} books issued by the librarian have been given out. Ask the librarian to issue more.`);
   }
 
-  list.forEach((s) => copy.holders.push({
-    studentId: String(s.id), studentName: String(s.name),
+  const made = list.map((s) => ({
+    id: crypto.randomBytes(6).toString('hex'),
+    code: no, studentId: String(s.id), studentName: String(s.name),
+    status: 'out',
     givenOn: now.toISOString(), givenBy: String(by.id), givenByName: String(by.name),
   }));
-  copy.status = 'allocated';
-  return { file: f, copy, batch };
+  batch.loans.push(...made);
+  return { file: f, loans: made, batch };
 };
 
-/* Teacher: take a learner off a copy that was given by mistake */
-const undoGive = (file, { batchId, no, studentId, by, isAdmin }) => {
-  const f = normalise(file);
-  const batch = findBatch(f, batchId);
-  const copy = findCopy(batch, no);
-  if (copy.status !== 'allocated') throw fail('STATE', 'Only the librarian can clear a book that was sent back.');
-  const h = copy.holders.find((x) => x.studentId === String(studentId));
-  if (!h) throw missing('That learner does not hold this book.');
-  if (!isAdmin && h.givenBy !== String(by.id)) throw fail('OWNER', 'Only the teacher who gave this book can undo it.');
-  copy.holders = copy.holders.filter((x) => x !== h);
-  copy.status = status(copy);
-  return { file: f, copy };
+const findLoan = (batch, id) => {
+  const l = batch.loans.find((x) => x.id === id);
+  if (!l) throw missing('That entry was not found.');
+  return l;
 };
 
-/* Teacher: these copies are being taken back to the librarian (given or unused) */
-const sendBack = (file, { batchId, numbers, by }, now = new Date()) => {
+/* Teacher: given by mistake, remove it (only while the book is still out) */
+const undo = (file, { batchId, loanId, by, isAdmin }) => {
   const f = normalise(file);
   const batch = findBatch(f, batchId);
-  const list = (numbers || []).map(String);
-  if (!list.length) throw fail('NUMBER', 'Choose the books to send back.');
-  const copies = list.map((no) => findCopy(batch, no));
-  const todo = copies.filter((c) => c.status === 'issued' || c.status === 'allocated');
-  if (!todo.length) throw fail('STATE', 'These books are already waiting for the librarian.');
-  todo.forEach((c) => {
-    c.status = 'return_pending';
-    c.sentOn = now.toISOString(); c.sentBy = String(by.id); c.sentByName = String(by.name);
+  const loan = findLoan(batch, loanId);
+  if (loan.status !== 'out') throw fail('STATE', 'Only the librarian can clear a book that was sent back.');
+  if (!isAdmin && loan.givenBy !== String(by.id)) throw fail('OWNER', 'Only the teacher who gave this book can undo it.');
+  batch.loans = batch.loans.filter((l) => l !== loan);
+  return { file: f };
+};
+
+/* Teacher: tick the books (and the learners) that were returned */
+const sendBack = (file, { batchId, loanIds, by }, now = new Date()) => {
+  const f = normalise(file);
+  const batch = findBatch(f, batchId);
+  const ids = (loanIds || []).map(String);
+  if (!ids.length) throw fail('PICK', 'Tick the learners who returned their books.');
+  const loans = ids.map((id) => findLoan(batch, id)).filter((l) => l.status === 'out');
+  if (!loans.length) throw fail('STATE', 'These books are already waiting for the librarian.');
+  loans.forEach((l) => { l.status = 'pending'; l.sentOn = now.toISOString(); l.sentBy = String(by.id); l.sentByName = String(by.name); });
+  return { file: f, sent: loans.length };
+};
+
+/* Librarian: books are back and checked. The learners are cleared. */
+const receive = (file, { batchId, loanIds, by }, now = new Date()) => {
+  const f = normalise(file);
+  const batch = findBatch(f, batchId);
+  const ids = (loanIds || []).map(String);
+  if (!ids.length) throw fail('PICK', 'Tick the books you have received.');
+  const loans = ids.map((id) => findLoan(batch, id)).filter((l) => l.status !== 'returned');
+  if (!loans.length) throw fail('STATE', 'Those books are already received.');
+  loans.forEach((l) => { l.status = 'returned'; l.returnedOn = now.toISOString(); l.checkedBy = String(by.id); l.checkedByName = String(by.name); });
+  return { file: f, received: loans.length, batch };
+};
+
+/* Librarian: it was ticked, but the book did not come back */
+const reject = (file, { batchId, loanIds, note }, now = new Date()) => {
+  const f = normalise(file);
+  const batch = findBatch(f, batchId);
+  const loans = (loanIds || []).map((id) => findLoan(batch, String(id))).filter((l) => l.status === 'pending');
+  if (!loans.length) throw fail('STATE', 'None of these is waiting to be checked.');
+  loans.forEach((l) => {
+    l.status = 'out'; l.rejectNote = String(note || '').slice(0, 200); l.rejectedOn = now.toISOString();
+    delete l.sentOn; delete l.sentBy; delete l.sentByName;
   });
-  return { file: f, sent: todo.length };
+  return { file: f, rejected: loans.length };
 };
 
-/* Librarian: the books are physically back and counted. The learners are cleared. */
-const receive = (file, { batchId, numbers, by }, now = new Date()) => {
-  const f = normalise(file);
-  const batch = findBatch(f, batchId);
-  const list = (numbers || []).map(String);
-  if (!list.length) throw fail('NUMBER', 'Tick the books you have received.');
-  const copies = list.map((no) => findCopy(batch, no)).filter((c) => c.status !== 'received');
-  if (!copies.length) throw fail('STATE', 'Those books are already received.');
-  copies.forEach((c) => {
-    c.past = [...(c.past || []), {
-      holders: c.holders.map((h) => ({ studentId: h.studentId, studentName: h.studentName, givenOn: h.givenOn })),
-      receivedOn: now.toISOString(), receivedBy: String(by.id), receivedByName: String(by.name),
-    }].slice(-10);
-    c.holders = [];
-    c.status = 'received';
-    c.receivedOn = now.toISOString();
-    delete c.sentOn; delete c.sentBy; delete c.sentByName;
-  });
-  if (batch.copies.every((c) => c.status === 'received')) batch.completedOn = now.toISOString();
-  return { file: f, received: copies.length, batch };
-};
-
-/* Librarian: the teacher said it was returned, but it was not (or it is damaged) */
-const reject = (file, { batchId, numbers, note }, now = new Date()) => {
-  const f = normalise(file);
-  const batch = findBatch(f, batchId);
-  const copies = (numbers || []).map((no) => findCopy(batch, no)).filter((c) => c.status === 'return_pending');
-  if (!copies.length) throw fail('STATE', 'None of these books is waiting to be checked.');
-  copies.forEach((c) => {
-    c.status = status(c);
-    c.rejectNote = String(note || '').slice(0, 200);
-    c.rejectedOn = now.toISOString();
-    delete c.sentOn; delete c.sentBy; delete c.sentByName;
-  });
-  return { file: f, rejected: copies.length };
-};
-
-/* The counts the librarian wants: issued versus returned */
+/* The counts the librarian wants: issued versus given versus returned */
 const summarize = (batch) => {
-  const c = batch.copies;
-  const count = (s) => c.filter((x) => x.status === s).length;
+  const count = (s) => batch.loans.filter((l) => l.status === s).length;
+  const given = codesIn(batch).size;
+  const stillOut = batch.loans.filter((l) => l.status !== 'returned');
   return {
-    total: c.length,
-    free: count('issued'),
-    allocated: count('allocated'),
-    learners: c.reduce((n, x) => n + (x.status === 'allocated' || x.status === 'return_pending' ? x.holders.length : 0), 0),
-    pending: count('return_pending'),
-    received: count('received'),
-    outstanding: c.length - count('received'),
+    issued: batch.count,
+    given,
+    notGiven: Math.max(0, batch.count - given),
+    learners: batch.loans.length,
+    out: count('out'),
+    pending: count('pending'),
+    returned: count('returned'),
+    notReturned: stillOut.length,
   };
 };
+
+/* The list of learners who still have books (the lost / not returned list) */
+const notReturned = (batch) =>
+  batch.loans.filter((l) => l.status !== 'returned')
+    .sort((a, b) => a.studentName.localeCompare(b.studentName))
+    .map((l) => ({ code: l.code, studentName: l.studentName, givenOn: l.givenOn, status: l.status }));
+
+/* Rows for a printed list */
+const sheetRows = (batch) =>
+  batch.loans.slice().sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }) || a.studentName.localeCompare(b.studentName))
+    .map((l) => ({ code: l.code, studentName: l.studentName, givenOn: l.givenOn, status: l.status, returnedOn: l.returnedOn || '' }));
 
 /* Save with a version check. One save at a time per file inside this server. */
 const queues = new Map();
@@ -276,8 +232,9 @@ const mutate = async (store, key, change) => {
 };
 
 const keyFor = (school, cls, subject) => `library/${school}/${cls}/${subject}.json`;
+const snapshotKey = (school, name) => `library-saved/${school}/${name}.json`;
 
 module.exports = {
-  MAX_HOLDERS, MAX_COPIES, keyOf, emptyFile, normalise, makeNumbers,
-  issueBatch, addCopies, removeCopy, give, undoGive, sendBack, receive, reject, summarize, mutate, keyFor,
+  MAX_HOLDERS, MAX_COUNT, keyOf, cleanCode, emptyFile, normalise,
+  issue, setCount, give, undo, sendBack, receive, reject, summarize, notReturned, sheetRows, mutate, keyFor, snapshotKey,
 };

@@ -51,6 +51,9 @@ app.use(cors({
   credentials   : true,
   methods        : ['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
   allowedHeaders : ['Content-Type','Authorization'],
+  /* Tell the browser to remember the permission check for a day. Without this it asks
+     before EVERY call (an extra round trip each time, painful on a phone connection). */
+  maxAge         : 86400,
 }));
 
 /* 3. Rate limiting.

@@ -99,6 +99,10 @@ const getObjectStore = () => {
          checksum headers the AWS library adds by default */
       requestChecksumCalculation : 'WHEN_REQUIRED',
       responseChecksumValidation : 'WHEN_REQUIRED',
+      /* Without these a stalled connection waits forever, and so does the page that asked.
+         Fail fast instead, and try once more. */
+      requestHandler : { connectionTimeout: 5000, requestTimeout: 12000 },
+      maxAttempts    : 2,
     });
     cached = createObjectStore({ client, sdk, bucket: process.env.STORAGE_BUCKET });
   } catch (err) {

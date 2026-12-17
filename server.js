@@ -11,6 +11,9 @@ require('dotenv').config();
 const express   = require('express');
 const cors      = require('cors');
 const helmet    = require('helmet');
+const compression = require('compression');
+const crypto    = require('crypto');
+const mongoose  = require('mongoose');
 const rateLimit = require('express-rate-limit');
 const connectDB = require('./config/database');
 
@@ -31,6 +34,9 @@ app.set('trust proxy', 1);
 /* 1. Security headers */
 app.use(helmet());
 
+/* Squeeze JSON/text replies (3-5x smaller) so lists and reports reach slow phone connections faster */
+app.use(compression());
+
 /* 2. CORS */
 app.use(cors({
   origin: [
@@ -47,15 +53,26 @@ app.use(cors({
   allowedHeaders : ['Content-Type','Authorization'],
 }));
 
-/* 3. Rate limiting — 100 requests per 15 min */
+/* 3. Rate limiting.
+   A signed-in person is counted by their own login token, not by IP address:
+   many phones and school networks share one public IP, and counting them
+   together locked everybody out. Requests with no token are counted by IP. */
 const limiter = rateLimit({
   windowMs       : 15 * 60 * 1000,
-  max            : 100,
+  max            : (req) => (req.headers.authorization ? 1500 : 150),
+  keyGenerator   : (req) => {
+    const h = req.headers.authorization;
+    return h
+      ? 'u:' + crypto.createHash('sha1').update(h).digest('hex')
+      : 'ip:' + req.ip;
+  },
+  skip           : (req) => req.path === '/health' || req.method === 'OPTIONS',
   standardHeaders: true,
   legacyHeaders  : false,
+  validate       : { keyGeneratorIpFallback: false },
   message        : {
     success : false,
-    message : 'Too many requests. Please try again in 15 minutes.',
+    message : 'Too many requests. Please try again in a few minutes.',
   },
 });
 
@@ -129,7 +146,7 @@ app.get('/api/health', (req, res) => {
     status    : 'healthy',
     timestamp : new Date().toISOString(),
     uptime    : `${Math.floor(process.uptime())} seconds`,
-    database  : 'connected',
+    database  : mongoose.connection.readyState === 1 ? 'connected' : 'not connected',
   });
 });
 
@@ -269,9 +286,10 @@ setTimeout(() => {
   try { require('./controllers/schemeController').designList().catch(() => {}); } catch (e) { /* not critical */ }
 }, 3000);
 
+/* A stray failed promise must not take the whole API down (a restart means a minute of "loading").
+   It is logged instead; real crashes (uncaughtException) still restart the server. */
 process.on('unhandledRejection', (err) => {
-  console.error('Unhandled Rejection:', err.message);
-  server.close(() => process.exit(1));
+  console.error('Unhandled Rejection:', err && err.message ? err.message : err);
 });
 
 /* Handle uncaught exceptions */

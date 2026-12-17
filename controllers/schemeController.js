@@ -52,13 +52,16 @@ const loadDesign = (key) => {
 
 const readDesign = async (key) => {
   let design = null;
+  let failed = false;
   const store = getContentStore();
   if (store) {
     try { design = await store.getDesign(key); }
-    catch (err) { console.error('Design lookup failed:', err.message); }
+    catch (err) { failed = true; console.error('Design lookup failed:', err.message); }
   }
   design = design || designs[key] || null;
-  designCache.set(key, { design, until: Date.now() + DESIGN_TTL });
+  /* A storage hiccup is remembered for 15 seconds only, so one bad moment
+     does not hide a design for ten minutes */
+  designCache.set(key, { design, until: Date.now() + (failed ? 15 * 1000 : DESIGN_TTL) });
   return design;
 };
 
@@ -130,17 +133,34 @@ const buildDesignList = async () => {
   return { list, storageProblem };
 };
 
-const designList = () => {
-  if (listCache.value && listCache.until > Date.now()) return Promise.resolve(listCache.value);
-  if (listCache.promise) return listCache.promise;
-  listCache.promise = buildDesignList()
+/* Gives up if storage never answers, so one stuck request can never freeze the list for good */
+const withTimeout = (promise, ms, label) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+  promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+});
+
+let refreshing = null;
+const refreshList = () => {
+  if (refreshing) return refreshing;
+  refreshing = withTimeout(buildDesignList(), 40 * 1000, 'Design list')
     .then((value) => {
       /* a storage hiccup is not remembered for long */
       listCache = { until: Date.now() + (value.storageProblem ? 15 * 1000 : LIST_TTL), value, promise: null };
       return value;
     })
-    .catch((err) => { listCache.promise = null; throw err; });
-  return listCache.promise;
+    .finally(() => { refreshing = null; });
+  return refreshing;
+};
+
+/* Fresh list: served from memory. Expired list: the old copy is served at once
+   while a new one is read in the background, so the page never waits on storage. */
+const designList = () => {
+  if (listCache.value && listCache.until > Date.now()) return Promise.resolve(listCache.value);
+  if (listCache.value) {
+    refreshList().catch((err) => console.error('Design list refresh failed:', err.message));
+    return Promise.resolve(listCache.value);
+  }
+  return refreshList();
 };
 
 const getDesigns = async (req, res, next) => {

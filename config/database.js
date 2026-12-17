@@ -1,5 +1,10 @@
 const mongoose = require('mongoose');
 
+/* So the Render logs show when the database link drops and comes back */
+mongoose.connection.on('disconnected', () => console.warn('[mongo] disconnected'));
+mongoose.connection.on('reconnected',  () => console.log('[mongo] reconnected'));
+mongoose.connection.on('error', (e) => console.error('[mongo] error:', e.message));
+
 const connectDB = async () => {
   try {
     const conn = await mongoose.connect(process.env.MONGO_URI, {

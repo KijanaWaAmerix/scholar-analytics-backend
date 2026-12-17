@@ -26,13 +26,15 @@
     "nodemailer": "^9.0.3",
     "pdf-parse": "1.1.1",
     "validator": "^13.15.35",
-    "word-extractor": "^1.0.4",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+    "word-extractor": "^1.0.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": "22.x"
+  },
+  "optionalDependencies": {
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }

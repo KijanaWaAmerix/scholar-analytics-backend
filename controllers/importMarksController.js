@@ -9,7 +9,16 @@
    on imported marks with no changes needed there.
 ═══════════════════════════════════════════════════════════ */
 
-const XLSX    = require('xlsx');
+/* Loaded only when a file is imported: the Excel library is an optional download,
+   so if its website is down the whole server still builds and starts. */
+let XLSXlib;
+const getXLSX = () => {
+  if (!XLSXlib) {
+    try { XLSXlib = require('xlsx'); }
+    catch { throw Object.assign(new Error('Excel import is not available on the server right now. Please try again later.'), { statusCode: 503 }); }
+  }
+  return XLSXlib;
+};
 const Mark    = require('../models/Mark');
 const Exam    = require('../models/Exam');
 const Subject = require('../models/Subject');
@@ -95,12 +104,12 @@ exports.importMarksFromExcel = async (req, res, next) => {
     subjects.forEach(s => subjectByCode.set(normalize(s.code), s));
 
     /* ── Parse the workbook ────────────────────────────── */
-    const workbook  = XLSX.read(req.file.buffer, { type: 'buffer' });
+    const workbook  = getXLSX().read(req.file.buffer, { type: 'buffer' });
     const sheetName = workbook.SheetNames[0];
     const sheet     = workbook.Sheets[sheetName];
 
     /* Raw rows as arrays, keeping blanks as null */
-    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
+    const rows = getXLSX().utils.sheet_to_json(sheet, { header: 1, defval: null });
 
     /* Find the header row — the one containing something like
        "NAMES OF STUDENTS" in its first populated cell */

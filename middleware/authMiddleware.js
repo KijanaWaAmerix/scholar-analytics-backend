@@ -6,6 +6,23 @@
 const jwt  = require('jsonwebtoken');
 const User = require('../models/User');
 
+/* Every request used to cost two round trips to the database (the user, then the school).
+   Both are now remembered for 30 seconds. A deactivated user or locked school is
+   therefore cut off within half a minute instead of instantly. */
+const CACHE_MS = 30 * 1000;
+const userCache   = new Map();
+const schoolCache = new Map();
+const remember = (map, id, value) => {
+  if (map.size > 2000) map.clear();
+  map.set(String(id), { value, until: Date.now() + CACHE_MS });
+};
+const recall = (map, id) => {
+  const hit = map.get(String(id));
+  if (hit && hit.until > Date.now()) return hit.value;
+  if (hit) map.delete(String(id));
+  return null;
+};
+
 /* ══════════════════════════════════════════════════════════
    PROTECT — verify JWT token
 ══════════════════════════════════════════════════════════ */
@@ -40,9 +57,15 @@ exports.protect = async (req, res, next) => {
     }
 
     /* Find user */
-    const user = await User.findById(decoded.id)
-      .select('-password')
-      .lean();
+    /* Account screens always read fresh, so edits show up straight away */
+    const fresh = /^\/api\/(auth|users|superadmin)/.test(String(req.baseUrl || ''));
+    let user = fresh ? null : recall(userCache, decoded.id);
+    if (!user) {
+      user = await User.findById(decoded.id)
+        .select('-password')
+        .lean();
+      if (user && !fresh) remember(userCache, decoded.id, user);
+    }
 
     if (!user) {
       return res.status(401).json({
@@ -70,7 +93,7 @@ exports.protect = async (req, res, next) => {
     }
 
     /* Attach user to request */
-    req.user = user;
+    req.user = { ...user };
     next();
 
   } catch (error) {
@@ -123,7 +146,11 @@ exports.checkSchool = async (req, res, next) => {
     }
 
     const School = require('../models/School');
-    const school = await School.findById(req.user.school).lean();
+    let school = recall(schoolCache, req.user.school);
+    if (!school) {
+      school = await School.findById(req.user.school).lean();
+      if (school) remember(schoolCache, req.user.school, school);
+    }
 
     if (!school) {
       return res.status(404).json({

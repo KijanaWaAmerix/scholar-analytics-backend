@@ -62,7 +62,9 @@ app.use(cors({
    together locked everybody out. Requests with no token are counted by IP. */
 const limiter = rateLimit({
   windowMs       : 15 * 60 * 1000,
-  max            : (req) => (req.headers.authorization ? 1500 : 150),
+  /* people without a login token are counted by network address; this may be shared by many
+     (the website passes calls on to this server), so the allowance is generous */
+  max            : (req) => (req.headers.authorization ? 1500 : 600),
   keyGenerator   : (req) => {
     const h = req.headers.authorization;
     return h
@@ -81,12 +83,21 @@ const limiter = rateLimit({
 
 app.use('/api/', limiter);
 
+/* Sign-in style limits are counted per ACCOUNT (the e-mail typed), not per network address,
+   so one person mistyping a password never locks out a whole school behind the same address. */
+const byAccount = (req) => {
+  const email = req.body && typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 120) : '';
+  return email ? 'e:' + email : 'ip:' + req.ip;
+};
+
 /* Stricter limit for sign-in style endpoints — 10 FAILED attempts per
    15 min. Successful requests are not counted, so normal use never
    trips it. */
 const loginLimiter = rateLimit({
   windowMs              : 15 * 60 * 1000,
   max                   : 10,
+  keyGenerator          : byAccount,
+  validate              : { keyGeneratorIpFallback: false },
   skipSuccessfulRequests: true,
   standardHeaders       : true,
   legacyHeaders         : false,
@@ -102,6 +113,8 @@ const loginLimiter = rateLimit({
 const resetEmailLimiter = rateLimit({
   windowMs       : 15 * 60 * 1000,
   max            : 5,
+  keyGenerator   : byAccount,
+  validate       : { keyGeneratorIpFallback: false },
   standardHeaders: true,
   legacyHeaders  : false,
   message        : {

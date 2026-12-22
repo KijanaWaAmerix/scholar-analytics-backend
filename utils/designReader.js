@@ -22,8 +22,10 @@ const BULLET_ONLY = /^[●○◦•▪■·∙‣➢\ue000-\uf8ff]\s
 
 /* ── Text helpers ─────────────────────────────────────────── */
 
+const { scrubText } = require('./scrubText');
+
 const tidy = (s) =>
-  String(s || '')
+  scrubText(String(s || ''))
     .replace(/[  ​]/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/\s+([,.;:?!)])/g, '$1')

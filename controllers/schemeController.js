@@ -309,7 +309,7 @@ const getContent = async (req, res, next) => {
           design, designKey, subStrandId, topic, lessonNo: Number.isInteger(from) && from >= 1 ? from : 1,
           lessonTo: Number.isInteger(to) && to >= 1 ? to : undefined, useAi: source !== 'saved',
         });
-        return res.status(200).json({ success: true, ...result });
+        return res.status(200).json({ success: true, ...scrubDeep(result) });
       }
       result = await getEngine().getLessons({ design, designKey, subStrandId, from, to, useAi: source !== 'saved' });
     } catch (err) {
@@ -317,7 +317,7 @@ const getContent = async (req, res, next) => {
       throw err;
     }
 
-    res.status(200).json({ success: true, ...result });
+    res.status(200).json({ success: true, ...scrubDeep(result) });
   } catch (error) {
     next(error);
   }
@@ -366,7 +366,7 @@ const getTopics = async (req, res, next) => {
     const design = await loadDesign(designKey);
     if (!design) return res.status(400).json({ success: false, message: 'Unknown curriculum design.' });
     if (typeof subStrandId !== 'string' || !SUB_ID.test(subStrandId)) return res.status(400).json({ success: false, message: 'Invalid sub-strand.' });
-    res.status(200).json({ success: true, ...(await getEngine().getTopics({ design, designKey, subStrandId })) });
+    res.status(200).json({ success: true, ...scrubDeep(await getEngine().getTopics({ design, designKey, subStrandId })) });
   } catch (error) {
     if (error.statusCode === 400) return res.status(400).json({ success: false, message: error.message });
     next(error);

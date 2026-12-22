@@ -146,7 +146,8 @@ if (process.env.NODE_ENV === 'development') {
 ══════════════════════════════════════════════════════════ */
 
 /* Health check */
-app.get('/', (req, res) => {
+app.get('/', (req, res, next) => {
+  if (/text\/html/.test(req.headers.accept || '')) return next();   /* a browser: show the site */
   res.json({
     success : true,
     message : '🎓 Scholar Analytics API is running',
@@ -193,6 +194,9 @@ app.use('/api/sms',        require('./routes/smsRoutes'));
 app.use('/api/library',    require('./routes/libraryRoutes'));
 app.use('/api/users',      require('./routes/userRoutes'));
 app.use('/api/superadmin', require('./routes/superAdminRoutes'));
+
+/* The web pages, served from this same address (see utils/siteProxy.js) */
+app.use(require('./utils/siteProxy').siteProxy);
 
 /* ══════════════════════════════════════════════════════════
    404 HANDLER

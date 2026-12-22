@@ -56,7 +56,7 @@ exports.getOverview = async (req, res, next) => {
         school,
         absent: false,
         score : { $ne: null },
-      });
+      }).select('score').lean();
 
       if (marks.length) {
         const scores  = marks.map(m => m.score);
@@ -103,7 +103,7 @@ exports.getClassComparison = async (req, res, next) => {
           school,
           absent: false,
           score : { $ne: null },
-        }).lean();
+        }).select('score').lean();
 
         if (!marks.length) {
           return {
@@ -165,7 +165,7 @@ exports.getTrend = async (req, res, next) => {
         const markFilter = { exam: exam._id, school, absent: false, score: { $ne: null } };
         if (classId && classId !== 'all') markFilter.class = classId;
 
-        const marks = await Mark.find(markFilter).lean();
+        const marks = await Mark.find(markFilter).select('score').lean();
 
         if (!marks.length) return null;
 
@@ -218,7 +218,7 @@ exports.getSubjectPerformance = async (req, res, next) => {
           school,
           absent : false,
           score  : { $ne: null },
-        }).lean();
+        }).select('score').lean();
 
         if (!marks.length) return null;
 
@@ -261,7 +261,7 @@ exports.getGradeDistribution = async (req, res, next) => {
     if (classId && classId !== 'all') filter.class = classId;
     if (examId  && examId  !== 'all') filter.exam  = examId;
 
-    const marks = await Mark.find(filter).lean();
+    const marks = await Mark.find(filter).select('score').lean();
 
     const dist = {};
     GRADE_SCALE.forEach(g => dist[g.grade] = 0);
@@ -290,37 +290,45 @@ exports.getAtRisk = async (req, res, next) => {
       return res.status(400).json({ success:false, message:'examId required.' });
     }
 
-    /* Get all marks for this exam */
+    /* Only three fields per mark; no joins on thousands of rows */
     const marks = await Mark.find({ exam:examId, school, absent:false, score:{ $ne:null } })
-      .populate('student', 'fullName upiNumber gender')
-      .populate('class',   'name')
+      .select('student class score')
       .lean();
 
     /* Group by student */
     const studentMap = {};
 
     marks.forEach(m => {
-      const sid = m.student?._id?.toString();
+      const sid = m.student ? m.student.toString() : '';
       if (!sid) return;
-      if (!studentMap[sid]) {
-        studentMap[sid] = {
-          student: m.student,
-          class  : m.class,
-          scores : [],
-        };
-      }
+      if (!studentMap[sid]) studentMap[sid] = { id: m.student, classId: m.class, scores: [] };
       studentMap[sid].scores.push(m.score);
     });
 
-    /* Compute averages and filter at-risk */
-    const atRisk = Object.values(studentMap)
-      .map(s => ({
-        ...s.student,
-        className: s.class?.name || '—',
-        avg      : parseFloat((s.scores.reduce((a,b)=>a+b,0)/s.scores.length).toFixed(1)),
-      }))
+    /* Compute averages and keep the 20 weakest below the pass mark */
+    const weakest = Object.values(studentMap)
+      .map(s => ({ ...s, avg: parseFloat((s.scores.reduce((a,b)=>a+b,0)/s.scores.length).toFixed(1)) }))
       .filter(s => s.avg < 41)
       .sort((a,b) => a.avg - b.avg)
+      .slice(0, 60);   /* spare rows in case some students were deleted */
+
+    /* Names and classes are looked up only for these few */
+    const [students, classes] = weakest.length
+      ? await Promise.all([
+          Student.find({ _id: { $in: weakest.map(w => w.id) } }).select('fullName upiNumber gender').lean(),
+          Class.find({ _id: { $in: weakest.map(w => w.classId).filter(Boolean) } }).select('name').lean(),
+        ])
+      : [[], []];
+    const studentById = new Map(students.map(st => [st._id.toString(), st]));
+    const classById   = new Map(classes.map(c => [c._id.toString(), c]));
+
+    const atRisk = weakest
+      .filter(w => studentById.has(w.id.toString()))
+      .map(w => ({
+        ...studentById.get(w.id.toString()),
+        className: (w.classId && classById.get(w.classId.toString())?.name) || '—',
+        avg      : w.avg,
+      }))
       .slice(0, 20);
 
     res.status(200).json({ success:true, atRisk });

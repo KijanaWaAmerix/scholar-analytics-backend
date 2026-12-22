@@ -54,5 +54,7 @@ markSchema.index(
 );
 
 markSchema.index({ class:1, exam:1, school:1 });
+/* The dashboard asks for "all marks of this exam in this school"; without this it scanned every school's marks */
+markSchema.index({ school:1, exam:1 });
 
 module.exports = mongoose.model('Mark', markSchema);

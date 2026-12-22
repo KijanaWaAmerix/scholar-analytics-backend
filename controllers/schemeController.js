@@ -40,6 +40,8 @@ const DESIGN_TTL = 10 * 60 * 1000;
 
 const inflight = new Map();   /* two requests for the same design share one storage read */
 
+const { scrubDeep } = require('../utils/scrubText');
+
 const loadDesign = (key) => {
   if (typeof key !== 'string' || !DESIGN_KEY.test(key)) return Promise.resolve(null);
   const hit = designCache.get(key);
@@ -49,6 +51,7 @@ const loadDesign = (key) => {
      so the shared read can never stay stuck for later requests */
   const run = withTimeout(readDesign(key), 30 * 1000, 'Design read')
     .catch((err) => { console.error('Design read failed:', err.message); return designs[key] || null; })
+    .then((d) => (d ? scrubDeep(d) : d))
     .finally(() => inflight.delete(key));
   inflight.set(key, run);
   return run;

@@ -1,0 +1,9 @@
+node_modules
+.git
+.env
+*.log
+site
+imported-notes
+downloaded-notes
+design-pdfs
+data/curriculum-review

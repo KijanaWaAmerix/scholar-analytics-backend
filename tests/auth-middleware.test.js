@@ -1,0 +1,88 @@
+/* The login and role checks, run against stand-in database models (no database needed). */
+const test   = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('module');
+const jwt    = require('jsonwebtoken');
+
+process.env.JWT_SECRET = 'test-secret-test-secret-test-secret';
+
+let USER = null;
+let SCHOOL = null;
+const originalLoad = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (request.endsWith('/models/User'))   return { findById: () => ({ select: () => ({ lean: async () => USER }) }) };
+  if (request.endsWith('/models/School')) return { findById: () => ({ lean: async () => SCHOOL }) };
+  return originalLoad.call(this, request, parent, isMain);
+};
+const { protect, authorize, checkSchool } = require('../middleware/authMiddleware');
+
+const run = async (mw, req) => {
+  const out = { status: 200, body: null, nexted: false };
+  const res = { status(c) { out.status = c; return this; }, json(b) { out.body = b; return this; } };
+  await mw(req, res, () => { out.nexted = true; });
+  return out;
+};
+const sign = (id, extra = {}) => jwt.sign({ id, ...extra }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+const reqFor = (token, baseUrl = '/api/students') => ({ headers: { authorization: `Bearer ${token}` }, baseUrl });
+
+let n = 0;
+const freshId = () => `user-${++n}`;     /* the middleware caches users for 30 s, so every test uses its own id */
+
+test('a valid token for an active user passes and sets req.user', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1' };
+  const req = reqFor(sign(id));
+  const out = await run(protect, req);
+  assert.equal(out.nexted, true);
+  assert.equal(req.user.role, 'teacher');
+});
+
+test('a deactivated user is refused', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: false, role: 'teacher', school: 's1' };
+  const out = await run(protect, reqFor(sign(id)));
+  assert.equal(out.status, 403);
+});
+
+test('a token issued before the last password change is refused', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1', passwordChangedAt: new Date(Date.now() + 60_000) };
+  const out = await run(protect, reqFor(sign(id)));
+  assert.equal(out.status, 401);
+  assert.match(out.body.message, /password was changed/i);
+});
+
+test('a token issued after the password change still works', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1', passwordChangedAt: new Date(Date.now() - 3600_000) };
+  const out = await run(protect, reqFor(sign(id)));
+  assert.equal(out.nexted, true);
+});
+
+test('a librarian can only reach the library', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'librarian', school: 's1' };
+  assert.equal((await run(protect, reqFor(sign(id), '/api/students'))).status, 403);
+  const id2 = freshId();
+  USER = { _id: id2, isActive: true, role: 'librarian', school: 's1' };
+  assert.equal((await run(protect, reqFor(sign(id2), '/api/library'))).nexted, true);
+});
+
+test('a role outside the allowed list is refused', async () => {
+  const out = await run(authorize('admin', 'superadmin'), { user: { role: 'teacher' } });
+  assert.equal(out.status, 403);
+  assert.equal((await run(authorize('admin'), { user: { role: 'admin' } })).nexted, true);
+});
+
+test('a locked school is stopped with the code the website understands', async () => {
+  SCHOOL = { status: 'locked', lockedReason: 'Unpaid' };
+  const out = await run(checkSchool, { user: { role: 'teacher', school: 'locked-school' } });
+  assert.equal(out.status, 403);
+  assert.equal(out.body.errorCode, 'SCHOOL_LOCKED');
+});
+
+test('an active school passes and a superadmin skips the school check', async () => {
+  SCHOOL = { status: 'active' };
+  assert.equal((await run(checkSchool, { user: { role: 'teacher', school: 'active-school' } })).nexted, true);
+  assert.equal((await run(checkSchool, { user: { role: 'superadmin' } })).nexted, true);
+});

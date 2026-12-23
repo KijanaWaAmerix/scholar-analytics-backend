@@ -23,7 +23,7 @@ const generateJWT = (userId) => {
   return jwt.sign(
     { id: userId },
     process.env.JWT_SECRET,
-    { expiresIn: process.env.JWT_EXPIRE || '7d' }
+    { algorithm: 'HS256', expiresIn: process.env.JWT_EXPIRE || '2d' }
   );
 };
 
@@ -78,8 +78,8 @@ const login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
 
-    /* Validate fields */
-    if (!email || !password) {
+    /* Validate fields (text only: anything else is rejected before it reaches the database) */
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return res.status(400).json({
         success : false,
         message : 'Please provide both email and password.',

@@ -48,7 +48,7 @@ exports.protect = async (req, res, next) => {
     /* Verify token */
     let decoded;
     try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET);
+      decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
     } catch (err) {
       return res.status(401).json({
         success: false,
@@ -78,6 +78,14 @@ exports.protect = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: 'Your account has been deactivated. Contact admin.',
+      });
+    }
+
+    /* A password change or reset ends every older login on every device */
+    if (user.passwordChangedAt && decoded.iat * 1000 < new Date(user.passwordChangedAt).getTime() - 1000) {
+      return res.status(401).json({
+        success: false,
+        message: 'Your password was changed. Please log in again.',
       });
     }
 

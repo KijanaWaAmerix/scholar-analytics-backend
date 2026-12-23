@@ -58,6 +58,8 @@ const userSchema = new mongoose.Schema(
     resetCodeSentAt    : Date,
     accountSetupToken  : String,
     accountSetupExpire : Date,
+    /* set whenever the password changes; optional, so existing records need no migration */
+    passwordChangedAt  : Date,
   },
   { timestamps: true }
 );
@@ -66,6 +68,7 @@ const userSchema = new mongoose.Schema(
 userSchema.pre('save', async function () {
   if (!this.isModified('password')) return;
   this.password = await bcrypt.hash(this.password, 12);
+  if (!this.isNew) this.passwordChangedAt = new Date();   /* older logins stop working (see authMiddleware) */
 });
 
 /* Compare a typed password with the stored hash */

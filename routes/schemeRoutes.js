@@ -18,10 +18,11 @@ const contentLimiter = rateLimit({
 
 const { getTopics, getDesigns, previewScheme, getContent, resetContent, getStatus } = require('../controllers/schemeController');
 
-const { protect }   = require('../middleware/authMiddleware');
+const { protect, checkSchool }   = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 
-router.use(protect);
+/* a locked or suspended school is stopped here for every school route, not only in the website */
+router.use(protect, checkSchool);
 
 /* GET  /api/schemes/designs  — designs and their sub-strands */
 router.get('/designs', authorize('admin', 'teacher', 'superadmin'), getDesigns);

@@ -1,7 +1,7 @@
 const express = require('express');
 const router  = express.Router();
 const ctrl    = require('../controllers/smsController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, checkSchool } = require('../middleware/authMiddleware');
 
 const authorize = (...roles) => (req, res, next) => {
   if (!req.user || !roles.includes(req.user.role)) {
@@ -10,7 +10,8 @@ const authorize = (...roles) => (req, res, next) => {
   next();
 };
 
-router.use(protect);
+/* a locked or suspended school is stopped here for every school route, not only in the website */
+router.use(protect, checkSchool);
 router.use(authorize('admin','superadmin'));
 
 router.post('/test',           ctrl.sendTest);

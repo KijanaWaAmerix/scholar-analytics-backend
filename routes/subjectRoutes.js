@@ -16,10 +16,11 @@ const {
   seedAllClasses,
 } = require('../controllers/subjectController');
 
-const { protect }   = require('../middleware/authMiddleware');
+const { protect, checkSchool }   = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 
-router.use(protect);
+/* a locked or suspended school is stopped here for every school route, not only in the website */
+router.use(protect, checkSchool);
 
 /* POST /api/subjects/seed-defaults  — 9 subjects for one class */
 router.post(

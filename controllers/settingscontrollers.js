@@ -124,9 +124,14 @@ exports.changePassword = async (req, res, next) => {
     user.password = newPassword;
     await user.save();
 
+    /* the new password ends older logins, so this device gets a fresh token to stay signed in */
+    const jwt = require('jsonwebtoken');
+    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: process.env.JWT_EXPIRE || '2d' });
+
     res.status(200).json({
       success: true,
       message: 'Password changed successfully.',
+      token,
     });
 
   } catch (error) {

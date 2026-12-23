@@ -15,10 +15,11 @@ const {
   deleteClass,
 } = require('../controllers/classController');
 
-const { protect }   = require('../middleware/authMiddleware');
+const { protect, checkSchool }   = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 
-router.use(protect);
+/* a locked or suspended school is stopped here for every school route, not only in the website */
+router.use(protect, checkSchool);
 
 /* GET  /api/classes */
 /* POST /api/classes */

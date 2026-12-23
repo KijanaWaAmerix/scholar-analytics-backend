@@ -18,7 +18,7 @@ const rateLimit = require('express-rate-limit');
 const connectDB = require('./config/database');
 
 /* ── Connect to MongoDB ───────────────────────────────────── */
-connectDB();
+if (require.main === module) connectDB();
 
 /* ── Create Express App ───────────────────────────────────── */
 const app = express();
@@ -40,7 +40,36 @@ const path = require('path');
 const fs   = require('fs');
 const SITE_DIR = process.env.SITE_DIR || path.join(__dirname, 'site');
 const SITE_ON  = fs.existsSync(path.join(SITE_DIR, 'pages', 'login.html'));
+/* Headers for web pages. The pages use inline scripts and styles, so script-src needs 'unsafe-inline';
+   what the policy still does: no scripts, styles, images or connections from any other website,
+   so a stolen login token cannot be sent out, and the pages cannot be put in someone else's frame. */
+const PAGE_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' blob: data: https://scholar-analytics-api.onrender.com",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ');
+const pageHeaders = (req, res, next) => {
+  res.setHeader('Content-Security-Policy', PAGE_CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  }
+  next();
+};
+
 if (SITE_ON) {
+  app.use(pageHeaders);
   app.use(express.static(SITE_DIR, {
     index: false,
     etag : true,
@@ -146,6 +175,9 @@ app.use(express.json({ limit: '10mb' }));
 
 /* 5. Parse URL-encoded bodies */
 app.use(express.urlencoded({ extended: true }));
+
+/* 6. Remove database operators and HTML from incoming data (see middleware/cleanInput.js) */
+app.use(require('./middleware/cleanInput').cleanInput);
 
 /* ══════════════════════════════════════════════════════════
    REQUEST LOGGER (development only)
@@ -287,10 +319,13 @@ app.use((err, req, res, next) => {
     });
   }
 
-  res.status(err.statusCode || 500).json({
+  const status = err.statusCode || 500;
+  const hide   = status >= 500 && process.env.NODE_ENV === 'production';
+  if (status >= 500) console.error(err.stack || err);          /* full detail stays in the server log */
+  res.status(status).json({
     success   : false,
-    message   : err.message || 'Internal server error',
-    errorCode : err.code    || null,
+    message   : hide ? 'Something went wrong on the server. Please try again.' : (err.message || 'Internal server error'),
+    errorCode : hide ? null : (err.code || null),
   });
 
 });
@@ -299,6 +334,8 @@ app.use((err, req, res, next) => {
    START SERVER
 ══════════════════════════════════════════════════════════ */
 const PORT = process.env.PORT || 5000;
+
+if (require.main !== module) { module.exports = app; return; }
 
 const server = app.listen(PORT, () => {
   console.log(`

@@ -11,9 +11,15 @@ const connectDB = async () => {
       serverSelectionTimeoutMS    : 30000,
       socketTimeoutMS             : 45000,
       tls                         : true,
-      tlsAllowInvalidCertificates : true,
-      tlsAllowInvalidHostnames    : true,
+      /* Certificate and host-name checks are ON. Emergency switch only: setting MONGO_TLS_INSECURE=true
+         on the server turns the checks off again without a new deploy (rollback), and logs a warning. */
+      ...(process.env.MONGO_TLS_INSECURE === 'true'
+        ? { tlsAllowInvalidCertificates: true, tlsAllowInvalidHostnames: true }
+        : {}),
     });
+    if (process.env.MONGO_TLS_INSECURE === 'true') {
+      console.warn('[mongo] WARNING: MONGO_TLS_INSECURE=true, certificate checks are OFF');
+    }
 
     require('./ensureSuperAdmin')().catch((e) => console.error('[superadmin] sync failed:', e.message));
 

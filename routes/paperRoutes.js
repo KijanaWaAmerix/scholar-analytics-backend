@@ -8,7 +8,7 @@ const rateLimit = require('express-rate-limit');
 const router    = express.Router();
 
 const { planPaper, writePart, getBands, fillBank, bankStats, removeQuestion } = require('../controllers/paperController');
-const { protect }   = require('../middleware/authMiddleware');
+const { protect, checkSchool }   = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 
 /* Writing questions calls Gemini, so it has its own, tighter limit */
@@ -20,7 +20,8 @@ const writeLimiter = rateLimit({
   message        : { success: false, message: 'Too many requests. Please try again in a few minutes.' },
 });
 
-router.use(protect);
+/* a locked or suspended school is stopped here for every school route, not only in the website */
+router.use(protect, checkSchool);
 
 router.post('/plan',  authorize('admin', 'teacher', 'superadmin'), planPaper);
 router.post('/part',  writeLimiter, authorize('admin', 'teacher', 'superadmin'), writePart);

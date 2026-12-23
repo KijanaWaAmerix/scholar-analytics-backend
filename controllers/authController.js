@@ -87,9 +87,11 @@ const login = async (req, res, next) => {
     }
 
     /* Find user — include password for comparison */
-    const user = await User.findOne({
-      email: email.toLowerCase().trim(),
-    }).select('+password');
+    /* The developer signs in to the superadmin panel with the short name "SA" */
+    const ident = String(email).toLowerCase().trim();
+    const user = await User.findOne(
+      ident === 'sa' ? { role: 'superadmin' } : { email: ident }
+    ).select('+password');
 
     /* User not found or wrong password */
     if (!user || !(await user.comparePassword(password))) {

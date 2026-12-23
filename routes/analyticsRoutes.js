@@ -1,9 +1,10 @@
 const express = require('express');
 const router  = express.Router();
 const ctrl    = require('../controllers/analyticsController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, checkSchool } = require('../middleware/authMiddleware');
 
-router.use(protect);
+/* a locked or suspended school is stopped here for every school route, not only in the website */
+router.use(protect, checkSchool);
 
 router.get('/overview',            ctrl.getOverview);
 router.get('/class-comparison',    ctrl.getClassComparison);

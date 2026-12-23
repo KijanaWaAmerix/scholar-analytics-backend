@@ -6,10 +6,11 @@
 const express = require('express');
 const router  = express.Router();
 const ctrl    = require('../controllers/studentController');
-const { protect, authorize } = require('../middleware/authMiddleware');
+const { protect, authorize, checkSchool } = require('../middleware/authMiddleware');
 
 /* All routes require login */
-router.use(protect);
+/* a locked or suspended school is stopped here for every school route, not only in the website */
+router.use(protect, checkSchool);
 
 /* GET  /api/students         — get all students (with filters) */
 router.get('/',          ctrl.getStudents);

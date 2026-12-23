@@ -1,9 +1,10 @@
 const express = require('express');
 const router  = express.Router();
 const ctrl    = require('../controllers/marksController');
-const { protect, authorize } = require('../middleware/authMiddleware');
+const { protect, authorize, checkSchool } = require('../middleware/authMiddleware');
 
-router.use(protect);
+/* a locked or suspended school is stopped here for every school route, not only in the website */
+router.use(protect, checkSchool);
 
 /* GET  /api/marks/sheet          — get mark sheet */
 router.get('/sheet',              ctrl.getMarkSheet);

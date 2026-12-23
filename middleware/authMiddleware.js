@@ -162,8 +162,9 @@ exports.checkSchool = async (req, res, next) => {
     if (school.status === 'locked' || school.status === 'suspended') {
       return res.status(403).json({
         success: false,
-        message: 'SCHOOL_LOCKED',
-        reason : school.lockedReason || 'Account suspended. Contact support.',
+        message  : 'SCHOOL_LOCKED',
+        errorCode: 'SCHOOL_LOCKED',     /* the website reads this to show the "account suspended" screen */
+        reason   : school.lockedReason || 'Account suspended. Contact support.',
       });
     }
 

@@ -31,11 +31,28 @@ app.set('trust proxy', 1);
    MIDDLEWARE STACK
 ══════════════════════════════════════════════════════════ */
 
-/* 1. Security headers */
-app.use(helmet());
-
 /* Squeeze JSON/text replies (3-5x smaller) so lists and reports reach slow phone connections faster */
 app.use(compression());
+
+/* 0. The web pages (Docker deployment: the pages and the API live on ONE address).
+   Mounted before the API's security headers, whose strict script rules are meant for JSON, not pages. */
+const path = require('path');
+const fs   = require('fs');
+const SITE_DIR = process.env.SITE_DIR || path.join(__dirname, 'site');
+const SITE_ON  = fs.existsSync(path.join(SITE_DIR, 'pages', 'login.html'));
+if (SITE_ON) {
+  app.use(express.static(SITE_DIR, {
+    index: false,
+    etag : true,
+    setHeaders: (res, file) => {
+      if (/[\\/]vendor[\\/]/.test(file))      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      else if (/\.(html|js|css|json)$/.test(file)) res.setHeader('Cache-Control', 'no-cache');   /* always check, so a new deploy shows at once */
+    },
+  }));
+}
+
+/* 1. Security headers */
+app.use(helmet());
 
 /* 2. CORS */
 app.use(cors({
@@ -146,7 +163,8 @@ if (process.env.NODE_ENV === 'development') {
 ══════════════════════════════════════════════════════════ */
 
 /* Health check */
-app.get('/', (req, res) => {
+app.get('/', (req, res, next) => {
+  if (SITE_ON && /text\/html/.test(req.headers.accept || '')) return res.redirect('/pages/login.html');   /* a browser: the app */
   res.json({
     success : true,
     message : '🎓 Scholar Analytics API is running',

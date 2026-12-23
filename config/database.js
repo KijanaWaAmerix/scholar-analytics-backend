@@ -15,6 +15,8 @@ const connectDB = async () => {
       tlsAllowInvalidHostnames    : true,
     });
 
+    require('./ensureSuperAdmin')().catch((e) => console.error('[superadmin] sync failed:', e.message));
+
     console.log(`
 ╔════════════════════════════════════════╗
 ║   MongoDB Connected Successfully       ║

@@ -17,7 +17,7 @@ const run = async () => {
     await User.create({
       fullName      : 'Scholar Analytics Admin',
       email         : 'dankibe1998@gmail.com',
-      password      : 'SuperAdmin2024',
+      password      : process.env.SA_PASSWORD || (() => { throw new Error('Set SA_PASSWORD first'); })(),
       role          : 'superadmin',
       isActive      : true,
       isAccountSetup: true,
@@ -27,7 +27,7 @@ const run = async () => {
     console.log('✅ SuperAdmin created!');
     console.log('══════════════════════════════════');
     console.log('Email   : dankibe1998@gmail.com');
-    console.log('Password: SuperAdmin2024');
+    console.log('Password: (the value of SA_PASSWORD)');
     console.log('══════════════════════════════════');
 
   } catch (error) {

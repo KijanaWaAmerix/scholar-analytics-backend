@@ -1,6 +1,7 @@
 const express = require('express');
 const router  = express.Router();
 const ctrl    = require('../controllers/superAdminController');
+const notice  = require('../controllers/noticeController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 const { auditSuperAdmin } = require('../middleware/auditMiddleware');
 
@@ -24,6 +25,13 @@ router.patch('/users/:id/toggle',     ctrl.toggleUser);
 router.post('/users/:id/reset-password', ctrl.resetUserPassword);
 router.post('/users/:id/signout',      ctrl.signOutUser);
 router.get('/schools/:id/accounts',   ctrl.getSchoolAccounts);
+
+router.get('/announcements',          notice.listAnnouncements);
+router.post('/announcements',         notice.createAnnouncement);
+router.delete('/announcements/:id',   notice.deleteAnnouncement);
+router.get('/support',                notice.listTickets);
+router.post('/support/:id/reply',     notice.replyTicket);
+router.patch('/support/:id/close',    notice.closeTicket);
 
 router.get('/payments',               ctrl.getPayments);
 router.get('/audit',                  ctrl.getAudit);

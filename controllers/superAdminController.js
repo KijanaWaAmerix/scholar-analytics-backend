@@ -14,6 +14,9 @@ const { forgetUser } = require('../middleware/authMiddleware');
 /* ══════════════════════════════════════════════════════════
    DASHBOARD STATS
 ══════════════════════════════════════════════════════════ */
+/* A value no token can carry: signs every existing session out. */
+const revokedMarker = () => 'revoked-' + require('crypto').randomBytes(8).toString('hex');
+
 exports.getDashboard = async (req, res, next) => {
   try {
 
@@ -580,7 +583,7 @@ exports.getSchoolAccounts = async (req, res, next) => {
 
     res.status(200).json({
       success : true,
-      accounts: users.map(({ sessionId, ...u }) => ({ ...u, signedIn: !!sessionId })),
+      accounts: users.map(({ sessionId, ...u }) => ({ ...u, signedIn: !!sessionId && !String(sessionId).startsWith('revoked-') })),
     });
   } catch (error) {
     next(error);
@@ -598,7 +601,7 @@ exports.resetUserPassword = async (req, res, next) => {
     const newPassword    = require('../utils/tempPassword').tempPassword();
     user.password        = newPassword;      /* hashed on save; also ends the account's older logins */
     user.isAccountSetup  = true;
-    user.sessionId       = undefined;
+    user.sessionId       = revokedMarker();
     await user.save();
     require('../middleware/authMiddleware').forgetUser(user._id);
 
@@ -667,7 +670,7 @@ exports.updateMyCredentials = async (req, res, next) => {
       }
       me.password = newPassword;
     }
-    me.sessionId = undefined;
+    me.sessionId = revokedMarker();
     await me.save();
     forgetUser(me._id);
     res.status(200).json({ success:true, message:'Updated. Please log in again.', email: me.email });
@@ -736,5 +739,20 @@ exports.getPayments = async (req, res, next) => {
       .populate('school', 'schoolName').lean();
     const total = rows.reduce((a, r) => a + (r.amount || 0), 0);
     res.status(200).json({ success: true, total, payments: rows });
+  } catch (error) { next(error); }
+};
+
+
+/* ══════════════════════════════════════════════════════════
+   SIGN A USER OUT OF THEIR DEVICE  (POST /superadmin/users/:id/signout)
+══════════════════════════════════════════════════════════ */
+exports.signOutUser = async (req, res, next) => {
+  try {
+    const user = await User.findOne({ _id: req.params.id, role: { $ne: 'superadmin' } });
+    if (!user) return res.status(404).json({ success:false, message:'User not found.' });
+    user.sessionId = revokedMarker();
+    await user.save({ validateBeforeSave: false });
+    forgetUser(user._id);
+    res.status(200).json({ success:true, message:'User signed out.' });
   } catch (error) { next(error); }
 };

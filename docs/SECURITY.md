@@ -11,7 +11,7 @@
 - **Headers:** the API sends Helmet headers. Pages served by the Docker image send a content-security policy (no scripts, styles, images or connections from other websites, no framing), nosniff, referrer policy and HSTS over https.
 - **Errors:** in production a server error returns a generic message; the details stay in the server log.
 - **Database:** TLS certificate and host-name checks are ON. Emergency rollback: set `MONGO_TLS_INSECURE=true`, then fix the cause and remove it.
-- **Superadmin password:** only in the `SA_PASSWORD` setting, never in the code. Sign in with username `SA`.
+- **Superadmin account:** signs in at `/pages/sa-login.html` with its email and password. Passwords are never kept in the code (the old default password was removed from `createSuperAdmin.js`; the script now needs `SA_PASSWORD` in your shell when you create the account).
 
 ## Your part
 - Keep `.env` and Render settings private. Rotate `JWT_SECRET`, database and storage keys if they were ever shared.

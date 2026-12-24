@@ -12,7 +12,7 @@ Stop: `docker compose down` (data is in Atlas, or in the `mongo-data` volume wit
 
 ## 2. Render (Docker)
 Service > Settings > Runtime = Docker. Environment = the variables in `.env.example`. Manual Deploy > *Clear build cache & deploy* to pick up newer pages.
-Set `FRONTEND_URL` to the address people open, and `SA_PASSWORD` for the superadmin.
+Set `FRONTEND_URL` to the address people open.
 
 ## 3. Environment variables
 See `.env.example`: every variable has a comment. Required: `MONGO_URI`, `JWT_SECRET`, `FRONTEND_URL`. Everything else turns a feature on (email, SMS, AI lessons, file storage).

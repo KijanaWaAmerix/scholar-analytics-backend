@@ -24,6 +24,7 @@ router.patch('/users/:id/toggle',     ctrl.toggleUser);
 router.post('/users/:id/reset-password', ctrl.resetUserPassword);
 router.get('/schools/:id/accounts',   ctrl.getSchoolAccounts);
 
+router.get('/payments',               ctrl.getPayments);
 router.get('/audit',                  ctrl.getAudit);
 router.put('/me',                     ctrl.updateMyCredentials);
 

@@ -8,6 +8,7 @@ const User    = require('../models/User');
 const Student = require('../models/Student');
 const Mark    = require('../models/Mark');
 const AuditLog = require('../models/AuditLog');
+const Payment  = require('../models/Payment');
 const { forgetUser } = require('../middleware/authMiddleware');
 
 /* ══════════════════════════════════════════════════════════
@@ -51,8 +52,11 @@ exports.getDashboard = async (req, res, next) => {
       },
     });
 
+    const extra = await dashboardExtras();
+
     res.status(200).json({
       success: true,
+      ...extra,
       stats  : {
         totalSchools,
         activeSchools,
@@ -330,6 +334,19 @@ exports.extendSubscription = async (req, res, next) => {
     }
 
     await school.save();
+
+    /* Optional payment record (amount / M-Pesa code) */
+    const amount = Number(req.body.amount);
+    if (amount > 0 || req.body.reference) {
+      await Payment.create({
+        school: school._id,
+        amount: amount > 0 ? amount : 0,
+        reference: typeof req.body.reference === 'string' ? req.body.reference.slice(0, 60) : undefined,
+        months: Number(months || 12),
+        plan: school.subscription.plan,
+        recordedBy: req.user._id,
+      });
+    }
 
     res.status(200).json({
       success   : true,
@@ -654,5 +671,70 @@ exports.updateMyCredentials = async (req, res, next) => {
     await me.save();
     forgetUser(me._id);
     res.status(200).json({ success:true, message:'Updated. Please log in again.', email: me.email });
+  } catch (error) { next(error); }
+};
+
+
+/* ══════════════════════════════════════════════════════════
+   DASHBOARD EXTRAS: needs-attention list, revenue, growth
+══════════════════════════════════════════════════════════ */
+async function dashboardExtras() {
+  const now = new Date();
+  const in7 = new Date(now.getTime() + 7 * 864e5);
+  const ago30 = new Date(now.getTime() - 30 * 864e5);
+  const yearAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+
+  const [expiring, expiredNotLocked, locked, lastLogins, pay, growth] = await Promise.all([
+    School.find({ status: { $in: ['active', 'trial'] }, 'subscription.expiryDate': { $gte: now, $lte: in7 } })
+      .select('schoolName subscription.expiryDate').lean(),
+    School.find({ status: { $in: ['active', 'trial'] }, 'subscription.expiryDate': { $lt: now } })
+      .select('schoolName subscription.expiryDate').lean(),
+    School.find({ status: 'locked' }).select('schoolName lockedReason').limit(20).lean(),
+    User.aggregate([
+      { $match: { role: { $ne: 'superadmin' }, school: { $ne: null } } },
+      { $group: { _id: '$school', last: { $max: '$lastLogin' } } },
+    ]),
+    Payment.aggregate([
+      { $group: { _id: { y: { $year: '$paidAt' }, m: { $month: '$paidAt' } }, total: { $sum: '$amount' }, n: { $sum: 1 } } },
+      { $sort: { '_id.y': -1, '_id.m': -1 } }, { $limit: 12 },
+    ]),
+    School.aggregate([
+      { $match: { createdAt: { $gte: yearAgo } } },
+      { $group: { _id: { y: { $year: '$createdAt' }, m: { $month: '$createdAt' } }, n: { $sum: 1 } } },
+      { $sort: { '_id.y': 1, '_id.m': 1 } },
+    ]),
+  ]);
+
+  const seen = new Map(lastLogins.map(x => [String(x._id), x.last]));
+  const live = await School.find({ status: { $in: ['active', 'trial'] } }).select('schoolName').lean();
+  const inactive = live
+    .filter(sc => { const l = seen.get(String(sc._id)); return !l || l < ago30; })
+    .slice(0, 20)
+    .map(sc => ({ _id: sc._id, schoolName: sc.schoolName, lastLogin: seen.get(String(sc._id)) || null }));
+
+  return {
+    attention: {
+      expiringIn7Days: expiring,
+      expiredButOpen : expiredNotLocked,
+      locked,
+      inactive30Days : inactive,
+    },
+    revenueByMonth : pay,
+    newSchoolsByMonth: growth,
+  };
+}
+exports._dashboardExtras = dashboardExtras;
+
+/* ══════════════════════════════════════════════════════════
+   PAYMENTS  (GET /superadmin/payments?school=)
+══════════════════════════════════════════════════════════ */
+exports.getPayments = async (req, res, next) => {
+  try {
+    const q = {};
+    if (/^[a-f0-9]{24}$/i.test(req.query.school || '')) q.school = req.query.school;
+    const rows = await Payment.find(q).sort({ paidAt: -1 }).limit(200)
+      .populate('school', 'schoolName').lean();
+    const total = rows.reduce((a, r) => a + (r.amount || 0), 0);
+    res.status(200).json({ success: true, total, payments: rows });
   } catch (error) { next(error); }
 };

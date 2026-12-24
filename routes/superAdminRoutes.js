@@ -2,6 +2,7 @@ const express = require('express');
 const router  = express.Router();
 const ctrl    = require('../controllers/superAdminController');
 const notice  = require('../controllers/noticeController');
+const bulk    = require('../controllers/bulkExportController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 const { auditSuperAdmin } = require('../middleware/auditMiddleware');
 
@@ -11,6 +12,8 @@ router.use(auditSuperAdmin);
 
 router.get('/dashboard',              ctrl.getDashboard);
 
+router.post('/schools/bulk',          bulk.bulkSchools);
+router.get('/schools/:id/export',     bulk.exportSchool);
 router.get('/schools',                ctrl.getSchools);
 router.post('/schools',               ctrl.createSchool);
 router.get('/schools/:id',            ctrl.getSchool);

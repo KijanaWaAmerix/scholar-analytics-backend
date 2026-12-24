@@ -806,3 +806,33 @@ exports.twoFaDisable = async (req, res, next) => {
 exports.twoFaStatus = async (req, res) => {
   res.status(200).json({ success:true, enabled: !!req.user.totpEnabled });
 };
+
+
+/* ══════════════════════════════════════════════════════════
+   VIEW AS SCHOOL (read-only)  POST /superadmin/schools/:id/view-as
+   Returns a 30-minute token for the school's admin that cannot change anything.
+   Does not sign the real admin out. The call is written to the audit trail.
+══════════════════════════════════════════════════════════ */
+exports.viewAsSchool = async (req, res, next) => {
+  try {
+    const school = await School.findById(req.params.id).select('schoolName status subscription lockedReason').lean();
+    if (!school) return res.status(404).json({ success:false, message:'School not found.' });
+    const admin = await User.findOne({ school: school._id, role: 'admin', isActive: true })
+      .select('fullName email role phone').lean();
+    if (!admin) return res.status(404).json({ success:false, message:'This school has no active admin account.' });
+
+    const jwt = require('jsonwebtoken');
+    const token = jwt.sign(
+      { id: admin._id, imp: true, by: String(req.user._id) },
+      process.env.JWT_SECRET,
+      { algorithm: 'HS256', expiresIn: '30m' }
+    );
+    res.status(200).json({
+      success: true,
+      token,
+      user: { id: admin._id, fullName: admin.fullName, email: admin.email, role: admin.role, phone: admin.phone },
+      school: { id: school._id, schoolName: school.schoolName, status: school.status },
+      expiresInMinutes: 30,
+    });
+  } catch (e) { next(e); }
+};

@@ -13,6 +13,7 @@ router.use(auditSuperAdmin);
 router.get('/dashboard',              ctrl.getDashboard);
 
 router.post('/schools/bulk',          bulk.bulkSchools);
+router.post('/schools/:id/view-as',   ctrl.viewAsSchool);
 router.get('/schools/:id/export',     bulk.exportSchool);
 router.get('/schools',                ctrl.getSchools);
 router.post('/schools',               ctrl.createSchool);

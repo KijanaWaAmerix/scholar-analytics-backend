@@ -59,6 +59,16 @@ exports.protect = async (req, res, next) => {
       });
     }
 
+    /* "View as school": a short read-only token issued by the superadmin */
+    const imp = decoded.imp === true;
+    if (imp && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      return res.status(403).json({
+        success: false,
+        errorCode: 'READ_ONLY_VIEW',
+        message: 'This is a read-only view. Exit it to make changes.',
+      });
+    }
+
     /* Find user */
     /* Account screens always read fresh, so edits show up straight away */
     const fresh = /^\/api\/(auth|users|superadmin)/.test(String(req.baseUrl || ''));
@@ -85,7 +95,7 @@ exports.protect = async (req, res, next) => {
     }
 
     /* One device at a time: a newer login on another device replaces this one */
-    if (user.sessionId && decoded.sid !== user.sessionId) {
+    if (!imp && user.sessionId && decoded.sid !== user.sessionId) {
       return res.status(401).json({
         success  : false,
         errorCode: 'SESSION_REPLACED',
@@ -114,6 +124,7 @@ exports.protect = async (req, res, next) => {
 
     /* Attach user to request */
     req.user = { ...user };
+    req.impersonating = imp;
     next();
 
   } catch (error) {
@@ -179,7 +190,7 @@ exports.checkSchool = async (req, res, next) => {
       });
     }
 
-    if (school.status === 'locked' || school.status === 'suspended') {
+    if (!req.impersonating && (school.status === 'locked' || school.status === 'suspended')) {
       return res.status(403).json({
         success: false,
         message  : 'SCHOOL_LOCKED',

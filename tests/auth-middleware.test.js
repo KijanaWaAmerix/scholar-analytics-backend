@@ -113,3 +113,26 @@ test('an account that has not logged in since the update still accepts its exist
   USER = { _id: id, isActive: true, role: 'teacher', school: 's1' };
   assert.equal((await run(protect, reqFor(sign(id)))).nexted, true);
 });
+
+/* ── "view as school": read-only token ──────────────────── */
+test('a view-as token can read but not change, and ignores the admin\'s device lock', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'admin', school: 's1', sessionId: 'real-device' };
+  const tok = sign(id, { imp: true });
+  const get = await run(protect, { ...reqFor(tok), method: 'GET' });
+  assert.equal(get.nexted, true);
+  assert.equal(get.status, 200);
+  const put = await run(protect, { ...reqFor(tok), method: 'PUT' });
+  assert.equal(put.status, 403);
+  assert.equal(put.body.errorCode, 'READ_ONLY_VIEW');
+  const del = await run(protect, { ...reqFor(tok), method: 'DELETE' });
+  assert.equal(del.status, 403);
+});
+
+test('view-as can look at a locked school, a normal user cannot', async () => {
+  SCHOOL = { status: 'locked', lockedReason: 'Unpaid' };
+  const a = await run(checkSchool, { impersonating: true, user: { role: 'admin', school: 'locked-2' } });
+  assert.equal(a.nexted, true);
+  const b = await run(checkSchool, { user: { role: 'admin', school: 'locked-3' } });
+  assert.equal(b.status, 403);
+});

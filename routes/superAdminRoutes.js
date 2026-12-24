@@ -2,9 +2,11 @@ const express = require('express');
 const router  = express.Router();
 const ctrl    = require('../controllers/superAdminController');
 const { protect, authorize } = require('../middleware/authMiddleware');
+const { auditSuperAdmin } = require('../middleware/auditMiddleware');
 
 router.use(protect);
 router.use(authorize('superadmin'));
+router.use(auditSuperAdmin);
 
 router.get('/dashboard',              ctrl.getDashboard);
 
@@ -21,6 +23,9 @@ router.get('/users',                  ctrl.getAllUsers);
 router.patch('/users/:id/toggle',     ctrl.toggleUser);
 router.post('/users/:id/reset-password', ctrl.resetUserPassword);
 router.get('/schools/:id/accounts',   ctrl.getSchoolAccounts);
+
+router.get('/audit',                  ctrl.getAudit);
+router.put('/me',                     ctrl.updateMyCredentials);
 
 router.post('/auto-lock-expired',     ctrl.autoLockExpired);
 

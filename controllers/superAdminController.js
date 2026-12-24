@@ -7,6 +7,8 @@ const School  = require('../models/School');
 const User    = require('../models/User');
 const Student = require('../models/Student');
 const Mark    = require('../models/Mark');
+const AuditLog = require('../models/AuditLog');
+const { forgetUser } = require('../middleware/authMiddleware');
 
 /* ══════════════════════════════════════════════════════════
    DASHBOARD STATS
@@ -593,4 +595,64 @@ exports.resetUserPassword = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+};
+
+
+/* ══════════════════════════════════════════════════════════
+   AUDIT TRAIL + LOGIN HISTORY  (GET /superadmin/audit?kind=&page=)
+══════════════════════════════════════════════════════════ */
+exports.getAudit = async (req, res, next) => {
+  try {
+    const page  = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = 50;
+    const q = {};
+    if (['action', 'login'].includes(req.query.kind)) q.kind = req.query.kind;
+    if (/^[a-f0-9]{24}$/i.test(req.query.school || '')) q.school = req.query.school;
+    const [rows, total] = await Promise.all([
+      AuditLog.find(q).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      AuditLog.countDocuments(q),
+    ]);
+    res.status(200).json({ success: true, total, page, pages: Math.ceil(total / limit), logs: rows });
+  } catch (error) { next(error); }
+};
+
+/* ══════════════════════════════════════════════════════════
+   CHANGE MY OWN EMAIL / PASSWORD  (PUT /superadmin/me)
+   Needs the current password. Signs out every other device.
+══════════════════════════════════════════════════════════ */
+exports.updateMyCredentials = async (req, res, next) => {
+  try {
+    const { currentPassword, newEmail, newPassword } = req.body || {};
+    if (typeof currentPassword !== 'string' ||
+        (newEmail !== undefined && typeof newEmail !== 'string') ||
+        (newPassword !== undefined && typeof newPassword !== 'string')) {
+      return res.status(400).json({ success:false, message:'Invalid request.' });
+    }
+    if (!newEmail && !newPassword) {
+      return res.status(400).json({ success:false, message:'Give a new email, a new password, or both.' });
+    }
+    const me = await User.findById(req.user._id).select('+password');
+    if (!me || !(await me.comparePassword(currentPassword))) {
+      return res.status(401).json({ success:false, message:'Current password is wrong.' });
+    }
+    if (newEmail) {
+      const email = newEmail.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ success:false, message:'Enter a valid email.' });
+      }
+      const taken = await User.findOne({ email, _id: { $ne: me._id } });
+      if (taken) return res.status(409).json({ success:false, message:'That email is already used.' });
+      me.email = email;
+    }
+    if (newPassword) {
+      if (newPassword.length < 10 || !/[a-z]/.test(newPassword) || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
+        return res.status(400).json({ success:false, message:'Password needs 10+ characters with a capital, a small letter and a number.' });
+      }
+      me.password = newPassword;
+    }
+    me.sessionId = undefined;
+    await me.save();
+    forgetUser(me._id);
+    res.status(200).json({ success:true, message:'Updated. Please log in again.', email: me.email });
+  } catch (error) { next(error); }
 };

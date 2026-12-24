@@ -21,8 +21,6 @@ const connectDB = async () => {
       console.warn('[mongo] WARNING: MONGO_TLS_INSECURE=true, certificate checks are OFF');
     }
 
-    require('./ensureSuperAdmin')().catch((e) => console.error('[superadmin] sync failed:', e.message));
-
     console.log(`
 ╔════════════════════════════════════════╗
 ║   MongoDB Connected Successfully       ║

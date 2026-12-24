@@ -60,6 +60,8 @@ const userSchema = new mongoose.Schema(
     accountSetupExpire : Date,
     /* set whenever the password changes; optional, so existing records need no migration */
     passwordChangedAt  : Date,
+    /* the one device that is signed in right now; a new login replaces it (optional: no migration) */
+    sessionId          : String,
   },
   { timestamps: true }
 );

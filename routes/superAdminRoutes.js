@@ -19,6 +19,8 @@ router.post('/schools/:id/reset-admin', ctrl.resetAdminPassword);
 
 router.get('/users',                  ctrl.getAllUsers);
 router.patch('/users/:id/toggle',     ctrl.toggleUser);
+router.post('/users/:id/reset-password', ctrl.resetUserPassword);
+router.get('/schools/:id/accounts',   ctrl.getSchoolAccounts);
 
 router.post('/auto-lock-expired',     ctrl.autoLockExpired);
 

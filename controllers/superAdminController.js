@@ -435,7 +435,7 @@ exports.resetAdminPassword = async (req, res, next) => {
       return res.status(404).json({ success:false, message:'Admin not found.' });
     }
 
-    const newPassword   = `Reset${Math.floor(1000+Math.random()*9000)}`;
+    const newPassword   = require('../utils/tempPassword').tempPassword();
     admin.password      = newPassword;
     admin.isAccountSetup= true;
     await admin.save();
@@ -454,6 +454,9 @@ exports.resetAdminPassword = async (req, res, next) => {
 /* ══════════════════════════════════════════════════════════
    GET ALL USERS (across all schools)
 ══════════════════════════════════════════════════════════ */
+/* a typed search is text, never a pattern */
+const escapeRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 exports.getAllUsers = async (req, res, next) => {
   try {
     const { search, role, school, page=1, limit=30 } = req.query;
@@ -463,8 +466,8 @@ exports.getAllUsers = async (req, res, next) => {
     if (school && school !== 'all') filter.school = school;
     if (search) {
       filter.$or = [
-        { fullName: { $regex:search, $options:'i' } },
-        { email   : { $regex:search, $options:'i' } },
+        { fullName: { $regex:escapeRe(search), $options:'i' } },
+        { email   : { $regex:escapeRe(search), $options:'i' } },
       ];
     }
 
@@ -538,6 +541,54 @@ exports.autoLockExpired = async (req, res, next) => {
       success: true,
       message: `${result.modifiedCount} school(s) auto-locked.`,
       count  : result.modifiedCount,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* ══════════════════════════════════════════════════════════
+   ALL ACCOUNTS OF ONE SCHOOL (admin, teachers, librarians ...)
+   Passwords are stored scrambled and can never be shown: use
+   "set new password", which shows a fresh one once.
+══════════════════════════════════════════════════════════ */
+exports.getSchoolAccounts = async (req, res, next) => {
+  try {
+    const users = await User.find({ school: req.params.id, role: { $ne: 'superadmin' } })
+      .select('fullName email phone role isActive isAccountSetup lastLogin createdAt sessionId')
+      .sort({ role: 1, fullName: 1 })
+      .lean();
+
+    res.status(200).json({
+      success : true,
+      accounts: users.map(({ sessionId, ...u }) => ({ ...u, signedIn: !!sessionId })),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* ══════════════════════════════════════════════════════════
+   SET A NEW PASSWORD FOR ANY ACCOUNT (shown once)
+══════════════════════════════════════════════════════════ */
+exports.resetUserPassword = async (req, res, next) => {
+  try {
+    const user = await User.findOne({ _id: req.params.id, role: { $ne: 'superadmin' } });
+    if (!user) return res.status(404).json({ success:false, message:'Account not found.' });
+
+    const newPassword    = require('../utils/tempPassword').tempPassword();
+    user.password        = newPassword;      /* hashed on save; also ends the account's older logins */
+    user.isAccountSetup  = true;
+    user.sessionId       = undefined;
+    await user.save();
+    require('../middleware/authMiddleware').forgetUser(user._id);
+
+    res.status(200).json({
+      success    : true,
+      message    : 'New password set. Share it with the user now: it will not be shown again.',
+      newPassword,
+      email      : user.email,
+      fullName   : user.fullName,
     });
   } catch (error) {
     next(error);

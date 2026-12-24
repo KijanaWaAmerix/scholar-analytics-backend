@@ -23,6 +23,9 @@ const recall = (map, id) => {
   return null;
 };
 
+/* called when a user's login record changes (new login, password reset) so the change applies at once on this server */
+exports.forgetUser = (id) => { userCache.delete(String(id)); };
+
 /* ══════════════════════════════════════════════════════════
    PROTECT — verify JWT token
 ══════════════════════════════════════════════════════════ */
@@ -78,6 +81,15 @@ exports.protect = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: 'Your account has been deactivated. Contact admin.',
+      });
+    }
+
+    /* One device at a time: a newer login on another device replaces this one */
+    if (user.sessionId && decoded.sid !== user.sessionId) {
+      return res.status(401).json({
+        success  : false,
+        errorCode: 'SESSION_REPLACED',
+        message  : 'You were signed out because this account signed in on another device.',
       });
     }
 

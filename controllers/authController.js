@@ -5,6 +5,7 @@
 ═══════════════════════════════════════════════════════════ */
 
 const crypto  = require('crypto');
+const { forgetUser } = require('../middleware/authMiddleware');
 const jwt     = require('jsonwebtoken');
 const User    = require('../models/User');
 const School  = require('../models/School');
@@ -19,9 +20,9 @@ const {
 /* ══════════════════════════════════════════════════════════
    HELPER — Generate JWT token
 ══════════════════════════════════════════════════════════ */
-const generateJWT = (userId) => {
+const generateJWT = (userId, sid) => {
   return jwt.sign(
-    { id: userId },
+    { id: userId, sid },
     process.env.JWT_SECRET,
     { algorithm: 'HS256', expiresIn: process.env.JWT_EXPIRE || '2d' }
   );
@@ -31,7 +32,9 @@ const generateJWT = (userId) => {
    HELPER — Send token response
 ══════════════════════════════════════════════════════════ */
 const sendTokenResponse = async (user, statusCode, res) => {
-  const token = generateJWT(user._id);
+  /* One device at a time: this login becomes the only valid one, any other device is signed out */
+  const sid   = require('crypto').randomBytes(16).toString('hex');
+  const token = generateJWT(user._id, sid);
 
   /* Get school info to include subscription status */
   let schoolData = null;
@@ -53,7 +56,8 @@ const sendTokenResponse = async (user, statusCode, res) => {
   }
 
   /* Update last login */
-  await User.findByIdAndUpdate(user._id, { lastLogin: new Date() });
+  await User.findByIdAndUpdate(user._id, { lastLogin: new Date(), sessionId: sid });
+  forgetUser(user._id);
 
   res.status(statusCode).json({
     success : true,

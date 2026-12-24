@@ -86,3 +86,30 @@ test('an active school passes and a superadmin skips the school check', async ()
   assert.equal((await run(checkSchool, { user: { role: 'teacher', school: 'active-school' } })).nexted, true);
   assert.equal((await run(checkSchool, { user: { role: 'superadmin' } })).nexted, true);
 });
+
+/* ── one device at a time ───────────────────────────────── */
+test('a second login replaces the first: the old device is refused', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1', sessionId: 'new-device' };
+  const out = await run(protect, reqFor(sign(id, { sid: 'old-device' })));
+  assert.equal(out.status, 401);
+  assert.equal(out.body.errorCode, 'SESSION_REPLACED');
+});
+
+test('the device that logged in last stays signed in', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1', sessionId: 'this-device' };
+  assert.equal((await run(protect, reqFor(sign(id, { sid: 'this-device' })))).nexted, true);
+});
+
+test('an older token with no device mark is refused once the account has a current login', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1', sessionId: 'current' };
+  assert.equal((await run(protect, reqFor(sign(id)))).status, 401);
+});
+
+test('an account that has not logged in since the update still accepts its existing token', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1' };
+  assert.equal((await run(protect, reqFor(sign(id)))).nexted, true);
+});

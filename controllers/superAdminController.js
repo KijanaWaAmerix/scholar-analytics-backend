@@ -7,10 +7,16 @@ const School  = require('../models/School');
 const User    = require('../models/User');
 const Student = require('../models/Student');
 const Mark    = require('../models/Mark');
+const AuditLog = require('../models/AuditLog');
+const Payment  = require('../models/Payment');
+const { forgetUser } = require('../middleware/authMiddleware');
 
 /* ══════════════════════════════════════════════════════════
    DASHBOARD STATS
 ══════════════════════════════════════════════════════════ */
+/* A value no token can carry: signs every existing session out. */
+const revokedMarker = () => 'revoked-' + require('crypto').randomBytes(8).toString('hex');
+
 exports.getDashboard = async (req, res, next) => {
   try {
 
@@ -49,8 +55,11 @@ exports.getDashboard = async (req, res, next) => {
       },
     });
 
+    const extra = await dashboardExtras();
+
     res.status(200).json({
       success: true,
+      ...extra,
       stats  : {
         totalSchools,
         activeSchools,
@@ -329,6 +338,19 @@ exports.extendSubscription = async (req, res, next) => {
 
     await school.save();
 
+    /* Optional payment record (amount / M-Pesa code) */
+    const amount = Number(req.body.amount);
+    if (amount > 0 || req.body.reference) {
+      await Payment.create({
+        school: school._id,
+        amount: amount > 0 ? amount : 0,
+        reference: typeof req.body.reference === 'string' ? req.body.reference.slice(0, 60) : undefined,
+        months: Number(months || 12),
+        plan: school.subscription.plan,
+        recordedBy: req.user._id,
+      });
+    }
+
     res.status(200).json({
       success   : true,
       message   : `Subscription extended to ${base.toDateString()}.`,
@@ -435,7 +457,7 @@ exports.resetAdminPassword = async (req, res, next) => {
       return res.status(404).json({ success:false, message:'Admin not found.' });
     }
 
-    const newPassword   = `Reset${Math.floor(1000+Math.random()*9000)}`;
+    const newPassword   = require('../utils/tempPassword').tempPassword();
     admin.password      = newPassword;
     admin.isAccountSetup= true;
     await admin.save();
@@ -454,6 +476,9 @@ exports.resetAdminPassword = async (req, res, next) => {
 /* ══════════════════════════════════════════════════════════
    GET ALL USERS (across all schools)
 ══════════════════════════════════════════════════════════ */
+/* a typed search is text, never a pattern */
+const escapeRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 exports.getAllUsers = async (req, res, next) => {
   try {
     const { search, role, school, page=1, limit=30 } = req.query;
@@ -463,8 +488,8 @@ exports.getAllUsers = async (req, res, next) => {
     if (school && school !== 'all') filter.school = school;
     if (search) {
       filter.$or = [
-        { fullName: { $regex:search, $options:'i' } },
-        { email   : { $regex:search, $options:'i' } },
+        { fullName: { $regex:escapeRe(search), $options:'i' } },
+        { email   : { $regex:escapeRe(search), $options:'i' } },
       ];
     }
 
@@ -542,4 +567,242 @@ exports.autoLockExpired = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+};
+
+/* ══════════════════════════════════════════════════════════
+   ALL ACCOUNTS OF ONE SCHOOL (admin, teachers, librarians ...)
+   Passwords are stored scrambled and can never be shown: use
+   "set new password", which shows a fresh one once.
+══════════════════════════════════════════════════════════ */
+exports.getSchoolAccounts = async (req, res, next) => {
+  try {
+    const users = await User.find({ school: req.params.id, role: { $ne: 'superadmin' } })
+      .select('fullName email phone role isActive isAccountSetup lastLogin createdAt sessionId')
+      .sort({ role: 1, fullName: 1 })
+      .lean();
+
+    res.status(200).json({
+      success : true,
+      accounts: users.map(({ sessionId, ...u }) => ({ ...u, signedIn: !!sessionId && !String(sessionId).startsWith('revoked-') })),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* ══════════════════════════════════════════════════════════
+   SET A NEW PASSWORD FOR ANY ACCOUNT (shown once)
+══════════════════════════════════════════════════════════ */
+exports.resetUserPassword = async (req, res, next) => {
+  try {
+    const user = await User.findOne({ _id: req.params.id, role: { $ne: 'superadmin' } });
+    if (!user) return res.status(404).json({ success:false, message:'Account not found.' });
+
+    const newPassword    = require('../utils/tempPassword').tempPassword();
+    user.password        = newPassword;      /* hashed on save; also ends the account's older logins */
+    user.isAccountSetup  = true;
+    user.sessionId       = revokedMarker();
+    await user.save();
+    require('../middleware/authMiddleware').forgetUser(user._id);
+
+    res.status(200).json({
+      success    : true,
+      message    : 'New password set. Share it with the user now: it will not be shown again.',
+      newPassword,
+      email      : user.email,
+      fullName   : user.fullName,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+
+/* ══════════════════════════════════════════════════════════
+   AUDIT TRAIL + LOGIN HISTORY  (GET /superadmin/audit?kind=&page=)
+══════════════════════════════════════════════════════════ */
+exports.getAudit = async (req, res, next) => {
+  try {
+    const page  = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = 50;
+    const q = {};
+    if (['action', 'login'].includes(req.query.kind)) q.kind = req.query.kind;
+    if (/^[a-f0-9]{24}$/i.test(req.query.school || '')) q.school = req.query.school;
+    const [rows, total] = await Promise.all([
+      AuditLog.find(q).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      AuditLog.countDocuments(q),
+    ]);
+    res.status(200).json({ success: true, total, page, pages: Math.ceil(total / limit), logs: rows });
+  } catch (error) { next(error); }
+};
+
+/* ══════════════════════════════════════════════════════════
+   CHANGE MY OWN EMAIL / PASSWORD  (PUT /superadmin/me)
+   Needs the current password. Signs out every other device.
+══════════════════════════════════════════════════════════ */
+exports.updateMyCredentials = async (req, res, next) => {
+  try {
+    const { currentPassword, newEmail, newPassword } = req.body || {};
+    if (typeof currentPassword !== 'string' ||
+        (newEmail !== undefined && typeof newEmail !== 'string') ||
+        (newPassword !== undefined && typeof newPassword !== 'string')) {
+      return res.status(400).json({ success:false, message:'Invalid request.' });
+    }
+    if (!newEmail && !newPassword) {
+      return res.status(400).json({ success:false, message:'Give a new email, a new password, or both.' });
+    }
+    const me = await User.findById(req.user._id).select('+password');
+    if (!me || !(await me.comparePassword(currentPassword))) {
+      return res.status(401).json({ success:false, message:'Current password is wrong.' });
+    }
+    if (newEmail) {
+      const email = newEmail.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ success:false, message:'Enter a valid email.' });
+      }
+      const taken = await User.findOne({ email, _id: { $ne: me._id } });
+      if (taken) return res.status(409).json({ success:false, message:'That email is already used.' });
+      me.email = email;
+    }
+    if (newPassword) {
+      if (newPassword.length < 10 || !/[a-z]/.test(newPassword) || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
+        return res.status(400).json({ success:false, message:'Password needs 10+ characters with a capital, a small letter and a number.' });
+      }
+      me.password = newPassword;
+    }
+    me.sessionId = revokedMarker();
+    await me.save();
+    forgetUser(me._id);
+    res.status(200).json({ success:true, message:'Updated. Please log in again.', email: me.email });
+  } catch (error) { next(error); }
+};
+
+
+/* ══════════════════════════════════════════════════════════
+   DASHBOARD EXTRAS: needs-attention list, revenue, growth
+══════════════════════════════════════════════════════════ */
+async function dashboardExtras() {
+  const now = new Date();
+  const in7 = new Date(now.getTime() + 7 * 864e5);
+  const ago30 = new Date(now.getTime() - 30 * 864e5);
+  const yearAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+
+  const [expiring, expiredNotLocked, locked, lastLogins, pay, growth] = await Promise.all([
+    School.find({ status: { $in: ['active', 'trial'] }, 'subscription.expiryDate': { $gte: now, $lte: in7 } })
+      .select('schoolName subscription.expiryDate').lean(),
+    School.find({ status: { $in: ['active', 'trial'] }, 'subscription.expiryDate': { $lt: now } })
+      .select('schoolName subscription.expiryDate').lean(),
+    School.find({ status: 'locked' }).select('schoolName lockedReason').limit(20).lean(),
+    User.aggregate([
+      { $match: { role: { $ne: 'superadmin' }, school: { $ne: null } } },
+      { $group: { _id: '$school', last: { $max: '$lastLogin' } } },
+    ]),
+    Payment.aggregate([
+      { $group: { _id: { y: { $year: '$paidAt' }, m: { $month: '$paidAt' } }, total: { $sum: '$amount' }, n: { $sum: 1 } } },
+      { $sort: { '_id.y': -1, '_id.m': -1 } }, { $limit: 12 },
+    ]),
+    School.aggregate([
+      { $match: { createdAt: { $gte: yearAgo } } },
+      { $group: { _id: { y: { $year: '$createdAt' }, m: { $month: '$createdAt' } }, n: { $sum: 1 } } },
+      { $sort: { '_id.y': 1, '_id.m': 1 } },
+    ]),
+  ]);
+
+  const seen = new Map(lastLogins.map(x => [String(x._id), x.last]));
+  const live = await School.find({ status: { $in: ['active', 'trial'] } }).select('schoolName').lean();
+  const inactive = live
+    .filter(sc => { const l = seen.get(String(sc._id)); return !l || l < ago30; })
+    .slice(0, 20)
+    .map(sc => ({ _id: sc._id, schoolName: sc.schoolName, lastLogin: seen.get(String(sc._id)) || null }));
+
+  return {
+    attention: {
+      expiringIn7Days: expiring,
+      expiredButOpen : expiredNotLocked,
+      locked,
+      inactive30Days : inactive,
+    },
+    revenueByMonth : pay,
+    newSchoolsByMonth: growth,
+  };
+}
+exports._dashboardExtras = dashboardExtras;
+
+/* ══════════════════════════════════════════════════════════
+   PAYMENTS  (GET /superadmin/payments?school=)
+══════════════════════════════════════════════════════════ */
+exports.getPayments = async (req, res, next) => {
+  try {
+    const q = {};
+    if (/^[a-f0-9]{24}$/i.test(req.query.school || '')) q.school = req.query.school;
+    const rows = await Payment.find(q).sort({ paidAt: -1 }).limit(200)
+      .populate('school', 'schoolName').lean();
+    const total = rows.reduce((a, r) => a + (r.amount || 0), 0);
+    res.status(200).json({ success: true, total, payments: rows });
+  } catch (error) { next(error); }
+};
+
+
+/* ══════════════════════════════════════════════════════════
+   SIGN A USER OUT OF THEIR DEVICE  (POST /superadmin/users/:id/signout)
+══════════════════════════════════════════════════════════ */
+exports.signOutUser = async (req, res, next) => {
+  try {
+    const user = await User.findOne({ _id: req.params.id, role: { $ne: 'superadmin' } });
+    if (!user) return res.status(404).json({ success:false, message:'User not found.' });
+    user.sessionId = revokedMarker();
+    await user.save({ validateBeforeSave: false });
+    forgetUser(user._id);
+    res.status(200).json({ success:true, message:'User signed out.' });
+  } catch (error) { next(error); }
+};
+
+
+/* ══════════════════════════════════════════════════════════
+   TWO-STEP LOGIN for the superadmin
+   POST /me/2fa/setup   -> secret (not active yet)
+   POST /me/2fa/enable  {code}
+   POST /me/2fa/disable {currentPassword, code}
+══════════════════════════════════════════════════════════ */
+const totp = require('../utils/totp');
+
+exports.twoFaSetup = async (req, res, next) => {
+  try {
+    const me = await User.findById(req.user._id).select('+totpSecret');
+    if (me.totpEnabled) return res.status(400).json({ success:false, message:'Two-step login is already on.' });
+    me.totpSecret = totp.newSecret();
+    await me.save({ validateBeforeSave: false });
+    res.status(200).json({ success:true, secret: me.totpSecret, otpauth: totp.otpauthUrl(me.email, me.totpSecret) });
+  } catch (e) { next(e); }
+};
+
+exports.twoFaEnable = async (req, res, next) => {
+  try {
+    const me = await User.findById(req.user._id).select('+totpSecret');
+    if (!me.totpSecret || !totp.verify(me.totpSecret, req.body && req.body.code)) {
+      return res.status(400).json({ success:false, message:'That code is wrong. Check the phone clock and try again.' });
+    }
+    me.totpEnabled = true;
+    await me.save({ validateBeforeSave: false });
+    res.status(200).json({ success:true, message:'Two-step login is on.' });
+  } catch (e) { next(e); }
+};
+
+exports.twoFaDisable = async (req, res, next) => {
+  try {
+    const { currentPassword, code } = req.body || {};
+    const me = await User.findById(req.user._id).select('+password +totpSecret');
+    if (typeof currentPassword !== 'string' || !(await me.comparePassword(currentPassword)) ||
+        !totp.verify(me.totpSecret, code)) {
+      return res.status(401).json({ success:false, message:'Password or code is wrong.' });
+    }
+    me.totpEnabled = false;
+    me.totpSecret = undefined;
+    await me.save({ validateBeforeSave: false });
+    res.status(200).json({ success:true, message:'Two-step login is off.' });
+  } catch (e) { next(e); }
+};
+
+exports.twoFaStatus = async (req, res) => {
+  res.status(200).json({ success:true, enabled: !!req.user.totpEnabled });
 };

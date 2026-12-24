@@ -122,6 +122,18 @@ const login = async (req, res, next) => {
       });
     }
 
+    /* Two-step login (only when switched on for this account) */
+    if (user.totpEnabled) {
+      const full = await User.findById(user._id).select('+totpSecret');
+      const given = req.body.code;
+      if (!given) {
+        return res.status(401).json({ success:false, message:'Enter the 6-digit code from your authenticator app.', errorCode:'TOTP_REQUIRED' });
+      }
+      if (!require('../utils/totp').verify(full.totpSecret, given)) {
+        return res.status(401).json({ success:false, message:'That code is wrong or has expired.', errorCode:'TOTP_INVALID' });
+      }
+    }
+
     /* All good — send token */
     await sendTokenResponse(user, 200, res);
 

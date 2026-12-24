@@ -62,6 +62,9 @@ const userSchema = new mongoose.Schema(
     passwordChangedAt  : Date,
     /* the one device that is signed in right now; a new login replaces it (optional: no migration) */
     sessionId          : String,
+    /* two-step login (authenticator app); the secret is never returned by default */
+    totpSecret         : { type: String, select: false },
+    totpEnabled        : { type: Boolean, default: false },
   },
   { timestamps: true }
 );

@@ -756,3 +756,53 @@ exports.signOutUser = async (req, res, next) => {
     res.status(200).json({ success:true, message:'User signed out.' });
   } catch (error) { next(error); }
 };
+
+
+/* ══════════════════════════════════════════════════════════
+   TWO-STEP LOGIN for the superadmin
+   POST /me/2fa/setup   -> secret (not active yet)
+   POST /me/2fa/enable  {code}
+   POST /me/2fa/disable {currentPassword, code}
+══════════════════════════════════════════════════════════ */
+const totp = require('../utils/totp');
+
+exports.twoFaSetup = async (req, res, next) => {
+  try {
+    const me = await User.findById(req.user._id).select('+totpSecret');
+    if (me.totpEnabled) return res.status(400).json({ success:false, message:'Two-step login is already on.' });
+    me.totpSecret = totp.newSecret();
+    await me.save({ validateBeforeSave: false });
+    res.status(200).json({ success:true, secret: me.totpSecret, otpauth: totp.otpauthUrl(me.email, me.totpSecret) });
+  } catch (e) { next(e); }
+};
+
+exports.twoFaEnable = async (req, res, next) => {
+  try {
+    const me = await User.findById(req.user._id).select('+totpSecret');
+    if (!me.totpSecret || !totp.verify(me.totpSecret, req.body && req.body.code)) {
+      return res.status(400).json({ success:false, message:'That code is wrong. Check the phone clock and try again.' });
+    }
+    me.totpEnabled = true;
+    await me.save({ validateBeforeSave: false });
+    res.status(200).json({ success:true, message:'Two-step login is on.' });
+  } catch (e) { next(e); }
+};
+
+exports.twoFaDisable = async (req, res, next) => {
+  try {
+    const { currentPassword, code } = req.body || {};
+    const me = await User.findById(req.user._id).select('+password +totpSecret');
+    if (typeof currentPassword !== 'string' || !(await me.comparePassword(currentPassword)) ||
+        !totp.verify(me.totpSecret, code)) {
+      return res.status(401).json({ success:false, message:'Password or code is wrong.' });
+    }
+    me.totpEnabled = false;
+    me.totpSecret = undefined;
+    await me.save({ validateBeforeSave: false });
+    res.status(200).json({ success:true, message:'Two-step login is off.' });
+  } catch (e) { next(e); }
+};
+
+exports.twoFaStatus = async (req, res) => {
+  res.status(200).json({ success:true, enabled: !!req.user.totpEnabled });
+};

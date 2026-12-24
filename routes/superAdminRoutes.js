@@ -35,6 +35,10 @@ router.patch('/support/:id/close',    notice.closeTicket);
 
 router.get('/payments',               ctrl.getPayments);
 router.get('/audit',                  ctrl.getAudit);
+router.get('/me/2fa',                 ctrl.twoFaStatus);
+router.post('/me/2fa/setup',          ctrl.twoFaSetup);
+router.post('/me/2fa/enable',         ctrl.twoFaEnable);
+router.post('/me/2fa/disable',        ctrl.twoFaDisable);
 router.put('/me',                     ctrl.updateMyCredentials);
 
 router.post('/auto-lock-expired',     ctrl.autoLockExpired);

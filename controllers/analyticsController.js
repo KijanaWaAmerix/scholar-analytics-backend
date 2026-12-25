@@ -151,10 +151,18 @@ exports.getClassComparison = async (req, res, next) => {
 exports.getTrend = async (req, res, next) => {
   try {
     const { classId } = req.query;
+    const level       = req.query.level === 'primary' || req.query.level === 'junior' ? req.query.level : null;
     const school      = req.user.school;
 
     const filter = { school };
     if (classId && classId !== 'all') filter.class = classId;
+
+    /* Primary (Grades 1-6) and Junior (Grades 7-9) are reported separately */
+    let levelClassIds = null;
+    if (level && (!classId || classId === 'all')) {
+      const cls = await Class.find({ school, grade: level === 'primary' ? { $lte: 6 } : { $gte: 7 } }).select('_id').lean();
+      levelClassIds = cls.map(c => c._id);
+    }
 
     const exams = await Exam.find({ school })
       .sort({ term:1, createdAt:1 })
@@ -164,6 +172,7 @@ exports.getTrend = async (req, res, next) => {
       exams.map(async (exam) => {
         const markFilter = { exam: exam._id, school, absent: false, score: { $ne: null } };
         if (classId && classId !== 'all') markFilter.class = classId;
+        if (levelClassIds) markFilter.class = { $in: levelClassIds };
 
         const marks = await Mark.find(markFilter).select('score').lean();
 
@@ -187,6 +196,7 @@ exports.getTrend = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
+      level,
       trend  : trend.filter(Boolean),
     });
 

@@ -10,7 +10,8 @@ const connectDB = async () => {
     const conn = await mongoose.connect(process.env.MONGO_URI, {
       serverSelectionTimeoutMS    : 30000,
       socketTimeoutMS             : 45000,
-      tls                         : true,
+      /* TLS follows the connection string: Atlas (mongodb+srv://) is always encrypted and its certificate is
+         checked; a plain local database (docker-compose, tests) uses mongodb:// without TLS. */
       /* Certificate and host-name checks are ON. Emergency switch only: setting MONGO_TLS_INSECURE=true
          on the server turns the checks off again without a new deploy (rollback), and logs a warning. */
       ...(process.env.MONGO_TLS_INSECURE === 'true'

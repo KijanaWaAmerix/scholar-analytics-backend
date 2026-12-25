@@ -38,6 +38,12 @@ jobs:
       - run: npm ci --omit=optional
       - name: Run integration tests
         run: npm run test:integration 2>&1 | tee integration.log
+      - name: Show the totals (so a skipped suite cannot pass unnoticed)
+        if: always()
+        run: |
+          grep -E "^# (tests|pass|fail|skipped)" integration.log | while IFS= read -r l; do echo "::notice::integration $l"; done
+          grep -qE "^# skipped 0" integration.log || { echo "::error::some integration tests were skipped"; exit 1; }
+          grep -qE "^# fail 0" integration.log || exit 1
       - name: Show failures as annotations
         if: failure()
         run: |

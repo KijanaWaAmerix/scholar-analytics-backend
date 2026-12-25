@@ -6,6 +6,8 @@ const W = require('./world');
 
 const skip = !W.enabled && 'MONGO_TEST_URI not set';
 let w;
+/* One device at a time means every login replaces the previous token, so each test signs in fresh. */
+const fresh = async (u) => (await W.login(u.email)).body.token;
 before(async () => { if (W.enabled) w = await W.setup(); });
 after(async () => { if (W.enabled) await W.teardown(); });
 
@@ -33,29 +35,30 @@ test('password reset: link works once, new password works, old one and old sessi
   const raw = u.generateToken();                       /* the same token the e-mail link carries */
   await u.save({ validateBeforeSave: false });
 
-  const bad = await W.api('POST', '/api/auth/reset-password/' + 'f'.repeat(40), { body: { password: 'NewPassw0rd!x1' } });
+  const bad = await W.api('POST', '/api/auth/reset-password/' + 'f'.repeat(40), { body: { password: 'NewPassw0rd!x1', confirmPassword: 'NewPassw0rd!x1' } });
   assert.ok(bad.status >= 400);
-  const ok = await W.api('POST', '/api/auth/reset-password/' + raw, { body: { password: 'NewPassw0rd!x1' } });
+  const ok = await W.api('POST', '/api/auth/reset-password/' + raw, { body: { password: 'NewPassw0rd!x1', confirmPassword: 'NewPassw0rd!x1' } });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.equal((await W.login(w.A.teacher.email, 'NewPassw0rd!x1')).status, 200);
   assert.equal((await W.login(w.A.teacher.email, W.PASS)).status, 401);
   assert.equal((await W.api('GET', '/api/auth/me', { token: before })).status, 401, 'old session survived a password reset');
-  const again = await W.api('POST', '/api/auth/reset-password/' + raw, { body: { password: 'Another1Passw0rd!' } });
+  const again = await W.api('POST', '/api/auth/reset-password/' + raw, { body: { password: 'Another1Passw0rd!', confirmPassword: 'Another1Passw0rd!' } });
   assert.ok(again.status >= 400, 'reset link worked twice');
 });
 
 test('marks entry then results: saved, graded and ranked', { skip }, async () => {
   const body = { examId: w.A.exam._id, subjectId: w.A.subject._id, classId: w.A.cls._id,
     marks: [{ studentId: w.A.stu._id, score: 80 }, { studentId: w.A.stu2._id, score: 45 }] };
-  const save = await W.api('POST', '/api/marks/bulk', { token: w.A.teacherToken || w.A.token, body });
+  const tt = await fresh(w.A.admin);
+  const save = await W.api('POST', '/api/marks/bulk', { token: tt, body });
   assert.equal(save.status, 200, JSON.stringify(save.body));
   assert.equal(save.body.results.saved, 2);
   assert.deepEqual(save.body.results.errors, []);
 
-  const bad = await W.api('POST', '/api/marks/bulk', { token: w.A.token, body: { ...body, marks: [{ studentId: w.A.stu._id, score: 140 }] } });
+  const bad = await W.api('POST', '/api/marks/bulk', { token: tt, body: { ...body, marks: [{ studentId: w.A.stu._id, score: 140 }] } });
   assert.equal(bad.body.results.saved + bad.body.results.updated, 0, 'a score over 100 was stored');
 
-  const res = await W.api('GET', `/api/results/class?classId=${w.A.cls._id}&examId=${w.A.exam._id}`, { token: w.A.token });
+  const res = await W.api('GET', `/api/results/class?classId=${w.A.cls._id}&examId=${w.A.exam._id}`, { token: tt });
   assert.equal(res.status, 200, JSON.stringify(res.body).slice(0, 300));
   const text = JSON.stringify(res.body);
   assert.ok(text.includes('Learner A One') && text.includes('Learner A Two'));
@@ -65,13 +68,13 @@ test('marks entry then results: saved, graded and ranked', { skip }, async () =>
 test('a closed exam refuses marks', { skip }, async () => {
   const { Exam } = W.models();
   await Exam.findByIdAndUpdate(w.A.exam._id, { isOpen: false });
-  const r = await W.api('POST', '/api/marks/bulk', { token: w.A.token, body: { examId: w.A.exam._id, subjectId: w.A.subject._id, classId: w.A.cls._id, marks: [{ studentId: w.A.stu._id, score: 10 }] } });
+  const r = await W.api('POST', '/api/marks/bulk', { token: await fresh(w.A.admin), body: { examId: w.A.exam._id, subjectId: w.A.subject._id, classId: w.A.cls._id, marks: [{ studentId: w.A.stu._id, score: 10 }] } });
   assert.equal(r.status, 400);
   await Exam.findByIdAndUpdate(w.A.exam._id, { isOpen: true });
 });
 
 test('search text is treated as text, not as a database pattern or operator', { skip }, async () => {
-  const t = w.A.token;
+  const t = await fresh(w.A.admin);
   const all = JSON.stringify((await W.api('GET', '/api/students', { token: t })).body);
   assert.ok(all.includes('Learner A One'));
   for (const q of ['search=.*', 'search=(a+)+$', 'search[$ne]=x', 'search[$regex]=.*', 'class[$ne]=x', 'gender[$ne]=x', 'status[$gt]=', 'page[$gt]=0']) {

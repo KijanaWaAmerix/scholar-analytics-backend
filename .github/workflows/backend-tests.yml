@@ -37,18 +37,20 @@ jobs:
           cache: npm
       - run: npm ci --omit=optional
       - name: Run integration tests
-        run: npm run test:integration 2>&1 | tee integration.log
+        run: |
+          set -o pipefail
+          npm run test:integration 2>&1 | tee integration.log
       - name: Show the totals (so a skipped suite cannot pass unnoticed)
         if: always()
         run: |
           grep -E "^# (tests|pass|fail|skipped)" integration.log | while IFS= read -r l; do echo "::notice::integration $l"; done
           grep -qE "^# skipped 0" integration.log || { echo "::error::some integration tests were skipped"; exit 1; }
           grep -qE "^# fail 0" integration.log || exit 1
-      - name: Show failures as annotations
+      - name: Show failures as one annotation
         if: failure()
         run: |
-          grep -E "^not ok|^\s+(error|message|expected|actual):|AssertionError|Error:" integration.log | head -60 \
-            | sed 's/%/%25/g' | while IFS= read -r l; do echo "::error::$l"; done
+          T=$(grep -A14 -E "^\s*not ok" integration.log | head -150 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=integration failures::$T"
 
   docker:
     name: docker image (build, start, smoke test)

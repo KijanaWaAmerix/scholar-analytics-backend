@@ -77,34 +77,28 @@ exports.getStudents = async (req, res, next) => {
     const students =
       await Student.find(filter)
         .populate('class', 'name grade')
-        .sort({ fullName: 1 })
+        .sort(req.query.sort === 'newest' ? { createdAt: -1, _id: -1 } : { fullName: 1 })
         .skip(skip)
         .limit(Number(limit))
         .lean();
 
-    const allStudents =
-      await Student.find({
-        school: req.user.school,
-      });
-
+    /* one grouped count instead of loading every learner of the school on each request */
+    const [agg] = await Student.aggregate([
+      { $match: { school: req.user.school } },
+      { $group: {
+          _id     : null,
+          total   : { $sum: 1 },
+          male    : { $sum: { $cond: [{ $eq: ['$gender', 'male'] }, 1, 0] } },
+          female  : { $sum: { $cond: [{ $eq: ['$gender', 'female'] }, 1, 0] } },
+          active  : { $sum: { $cond: ['$isActive', 1, 0] } },
+      } },
+    ]);
     const stats = {
-      total: allStudents.length,
-
-      male: allStudents.filter(
-        s => s.gender === 'male'
-      ).length,
-
-      female: allStudents.filter(
-        s => s.gender === 'female'
-      ).length,
-
-      active: allStudents.filter(
-        s => s.isActive
-      ).length,
-
-      inactive: allStudents.filter(
-        s => !s.isActive
-      ).length,
+      total   : agg?.total  || 0,
+      male    : agg?.male   || 0,
+      female  : agg?.female || 0,
+      active  : agg?.active || 0,
+      inactive: (agg?.total || 0) - (agg?.active || 0),
     };
 
     res.status(200).json({

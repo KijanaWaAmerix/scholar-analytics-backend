@@ -1,7 +1,7 @@
 {
   "name": "scholar-analytics-backend",
   "version": "1.0.0",
-  "description": "Scholar Analytics \u2014 CBC Kenya JSS School Management Backend",
+  "description": "Scholar Analytics — CBC Kenya JSS School Management Backend",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -23,7 +23,7 @@
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.2",
     "mammoth": "^1.13.0",
-    "mongoose": "^8.5.1",
+    "mongoose": "^9.13.6",
     "multer": "^1.4.5-lts.1",
     "nodemailer": "^11.1.0",
     "pdf-parse": "1.1.1",

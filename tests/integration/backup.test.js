@@ -18,7 +18,7 @@ async function fingerprint() {
   const out = {};
   for (const c of (await db.listCollections({}, { nameOnly: true }).toArray()).map(x => x.name).sort()) {
     const docs = await db.collection(c).find({}).sort({ _id: 1 }).toArray();
-    out[c] = JSON.stringify(docs);
+    if (docs.length) out[c] = JSON.stringify(docs);   /* empty collections hold no data to compare */
   }
   return out;
 }

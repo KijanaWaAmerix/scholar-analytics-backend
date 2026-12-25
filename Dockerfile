@@ -4,11 +4,16 @@
 
 # ---- 1. fetch the web pages (the frontend repository) ----
 FROM alpine/git AS site
-ARG FRONTEND_REPO=https://github.com/KijanaWaAmerix/scholar-analytics-frontend.git
+ARG FRONTEND_GIT=https://github.com/KijanaWaAmerix/scholar-analytics-frontend.git
+# main = always the newest pages. To freeze a release, set FRONTEND_REF to a tag or a full commit id.
 ARG FRONTEND_REF=main
-# a changing value here makes Docker fetch the newest pages on every build
-ARG CACHEBUST=0
-RUN git clone --depth 1 --branch "$FRONTEND_REF" "$FRONTEND_REPO" /site && rm -rf /site/.git
+# BuildKit looks up the exact commit behind FRONTEND_REF on EVERY build and uses it as the cache key,
+# so a rebuild can never reuse an older copy of the pages (no cache-busting tricks needed).
+ADD --keep-git-dir=true ${FRONTEND_GIT}#${FRONTEND_REF} /site
+# Record which commit went into the image (shown by /api/health as "frontend")
+RUN git -C /site rev-parse HEAD > /site/BUILD_SHA \
+ && echo "Frontend pages: ${FRONTEND_REF} @ $(cat /site/BUILD_SHA)" \
+ && rm -rf /site/.git
 
 # ---- 2. the server ----
 FROM node:22-slim

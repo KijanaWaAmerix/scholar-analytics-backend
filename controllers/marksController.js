@@ -111,7 +111,26 @@ exports.bulkSaveMarks = async (req, res, next) => {
 
     const results = { saved:0, updated:0, errors:[] };
 
+    /* The subject, class and every learner must belong to THIS school (and the learners to this class) */
+    const ids = [examId, subjectId, classId].concat((Array.isArray(marks) ? marks : []).map(m => m && m.studentId));
+    if (!Array.isArray(marks) || ids.some(v => typeof v !== 'string' || !/^[a-f0-9]{24}$/i.test(v))) {
+      return res.status(400).json({ success:false, message:'Invalid ids.' });
+    }
+    const [subjectOk, classOk, learners] = await Promise.all([
+      Subject.exists({ _id: subjectId, school }),
+      Class.exists({ _id: classId, school }),
+      Student.find({ _id: { $in: marks.map(m => m.studentId) }, school, class: classId }).select('_id').lean(),
+    ]);
+    if (!subjectOk || !classOk) {
+      return res.status(404).json({ success:false, message:'Subject or class not found.' });
+    }
+    const mine = new Set(learners.map(l => String(l._id)));
+
     for (const m of marks) {
+      if (!mine.has(String(m.studentId))) {
+        results.errors.push({ student: m.studentId, error: 'Learner not found in this class.' });
+        continue;
+      }
       try {
         const score  = m.absent ? null : Number(m.score);
         const absent = m.absent || false;

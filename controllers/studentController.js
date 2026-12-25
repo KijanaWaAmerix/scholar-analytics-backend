@@ -38,29 +38,30 @@ exports.getStudents = async (req, res, next) => {
       filter.isActive = status === 'active';
     }
 
-    if (search) {
+    if (typeof search === 'string' && search.trim()) {
+      const safe = require('../utils/escapeRegex')(search.trim());
       filter.$or = [
         {
           fullName: {
-            $regex: search,
+            $regex: safe,
             $options: 'i',
           },
         },
         {
           upiNumber: {
-            $regex: search,
+            $regex: safe,
             $options: 'i',
           },
         },
         {
           assessmentNo: {
-            $regex: search,
+            $regex: safe,
             $options: 'i',
           },
         },
         {
           admissionNo: {
-            $regex: search,
+            $regex: safe,
             $options: 'i',
           },
         },

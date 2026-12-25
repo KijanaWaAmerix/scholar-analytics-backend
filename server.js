@@ -206,6 +206,12 @@ app.get('/', (req, res, next) => {
   });
 });
 
+/* Which version of the web pages is inside this image (written by the Docker build) */
+const FRONTEND_BUILD = (() => {
+  try { return require('fs').readFileSync(require('path').join(process.env.SITE_DIR || require('path').join(__dirname, 'site'), 'BUILD_SHA'), 'utf8').trim(); }
+  catch { return null; }
+})();
+
 app.get('/api/health', (req, res) => {
   res.json({
     success   : true,
@@ -213,6 +219,7 @@ app.get('/api/health', (req, res) => {
     timestamp : new Date().toISOString(),
     uptime    : `${Math.floor(process.uptime())} seconds`,
     database  : mongoose.connection.readyState === 1 ? 'connected' : 'not connected',
+    frontend  : FRONTEND_BUILD,
   });
 });
 

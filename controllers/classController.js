@@ -24,6 +24,8 @@ const getAllClasses = async (req, res, next) => {
     if (req.query.grade)       filter.grade    = Number(req.query.grade);
     if (req.query.academicYear)filter.academicYear = req.query.academicYear;
     if (req.query.active)      filter.isActive = req.query.active === 'true';
+    /* classes of past years are archived (isActive false) by "Promote learners"; they are hidden unless asked for */
+    else if (req.query.archived !== '1') filter.isActive = { $ne: false };
 
     const classes = await Class.find(filter)
       .populate('classTeacher', 'fullName email')

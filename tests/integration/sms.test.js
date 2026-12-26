@@ -56,6 +56,20 @@ test('send: runs, logs, and the same send twice in a day is refused', { skip }, 
   assert.equal(again.body.code, 'ALREADY_SENT');
 });
 
+test('a notice by grade: chosen grades only, never another school', { skip }, async () => {
+  const tok = (await W.login(w.A.admin.email)).body.token;
+  const g7 = await post('preview', { kind: 'custom', message: 'Parents meeting on Friday 10am. - {school}', grades: [7] }, tok);
+  assert.equal(g7.status, 200, JSON.stringify(g7.body));
+  assert.equal(g7.body.recipients, 1);
+  assert.deepEqual(g7.body.byGrade, [{ grade: '7', count: 1 }]);
+  const g8 = await post('preview', { kind: 'custom', message: 'Parents meeting on Friday', grades: [8] }, tok);
+  assert.equal(g8.status, 400, 'a grade with no classes should be refused');
+  assert.equal((await post('preview', { kind: 'custom', message: 'Parents meeting on Friday', grades: [] }, tok)).status, 400);
+  assert.equal((await post('preview', { kind: 'custom', message: 'Parents meeting on Friday', grades: [99] }, tok)).status, 400);
+  const send = await post('send', { kind: 'custom', message: 'Parents meeting on Friday 10am. - {school}', grades: [7], confirm: true }, tok);
+  assert.equal(send.status, 202, JSON.stringify(send.body));
+});
+
 test('a teacher cannot send, and another school cannot read the log', { skip }, async () => {
   const tt = (await W.login(w.A.teacher.email)).body.token;
   assert.equal((await post('preview', body(), tt)).status, 403);

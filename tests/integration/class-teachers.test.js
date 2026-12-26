@@ -1,4 +1,5 @@
-/* Class-teacher rights: parent contacts, add/delete learners, reports and SMS only for the assigned class (and admins). */
+/* Class-teacher rights: parent contacts and add/delete learners only for the assigned class (and admins).
+   Any teacher can generate reports; only admins send SMS to parents. */
 process.env.SMS_DRY_RUN = '1';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -32,7 +33,7 @@ test('before any assignment a teacher sees no parent contacts and cannot manage 
   assert.equal((await api('POST', '/students', tt, { fullName: 'New One', classId: String(w.A.cls._id) })).status, 403);
   assert.equal((await api('DELETE', '/students/' + w.A.stu2._id, tt)).status, 403);
   assert.equal((await api('GET', '/sms/phones?classId=' + w.A.cls._id, tt)).status, 403);
-  assert.equal((await api('GET', `/results/class?classId=${w.A.cls._id}&examId=${w.A.exam._id}`, tt)).status, 403);
+  assert.equal((await api('GET', `/results/class?classId=${w.A.cls._id}&examId=${w.A.exam._id}`, tt)).status, 200, 'a plain teacher cannot generate reports');
   assert.equal((await api('POST', '/sms/preview', tt, { kind: 'custom', message: 'Hello parents', classId: String(w.A.cls._id) })).status, 403);
   assert.equal((await api('POST', '/users/teachers', tt, { fullName: 'X', email: 'x@y.zz' })).status, 403, 'a teacher added a teacher');
 });
@@ -67,23 +68,18 @@ test('class teacher: sees contacts of own class only, can add and delete there o
   assert.equal((await api('PUT', '/students/' + w.A.stu2._id, tt, { classId: String(other._id) })).status, 403, 'moved a learner into a class that is not theirs');
 });
 
-test('class teacher: phone numbers, class reports and SMS for own class; not whole grade or school', { skip }, async () => {
+test('class teacher: phone numbers for own class; sending SMS stays with the admin', { skip }, async () => {
   const save = await api('POST', '/sms/phones', tt, { classId: String(w.A.cls._id), phones: [{ studentId: String(w.A.stu2._id), phone: '0733 444 555' }] });
   assert.equal(save.body.saved, 1);
   assert.equal((await api('GET', '/sms/phones?classId=' + other._id, tt)).status, 403);
   assert.equal((await api('POST', '/sms/phones', tt, { classId: String(other._id), phones: [] })).status, 403);
 
-  assert.equal((await api('GET', `/results/class?classId=${w.A.cls._id}&examId=${w.A.exam._id}`, tt)).status, 200);
-  assert.equal((await api('GET', `/results/class?classId=${other._id}&examId=${w.A.exam._id}`, tt)).status, 403);
-  assert.equal((await api('GET', '/results/grade?grade=7&term=1&examName=CAT%201&academicYear=2026', tt)).status, 403);
-  assert.equal((await api('GET', '/results/student/' + w.A.stu._id, tt)).status !== 403, true, 'class teacher could not open own learner report');
-
-  const own = await api('POST', '/sms/preview', tt, { kind: 'custom', message: 'Meeting on Friday {learner}', classId: String(w.A.cls._id) });
-  assert.equal(own.status, 200, JSON.stringify(own.body));
-  assert.equal(own.body.recipients, 2);
-  assert.equal((await api('POST', '/sms/preview', tt, { kind: 'custom', message: 'Meeting on Friday' })).status, 403, 'whole-school message by a class teacher');
-  assert.equal((await api('POST', '/sms/preview', tt, { kind: 'custom', message: 'Meeting on Friday', classId: String(other._id) })).status, 403);
+  const own = { kind: 'custom', message: 'Meeting on Friday {learner}', classId: String(w.A.cls._id) };
+  assert.equal((await api('POST', '/sms/preview', tt, own)).status, 403, 'a class teacher previewed a bulk SMS');
+  assert.equal((await api('POST', '/sms/send', tt, { ...own, confirm: true })).status, 403, 'a class teacher sent a bulk SMS');
+  assert.equal((await api('GET', '/sms/logs', tt)).status, 403);
   assert.equal((await api('POST', '/sms/test', tt, { phone: '0722000000', message: 'hi' })).status, 403);
+  assert.equal((await api('POST', '/sms/preview', admin, own)).status, 200);
   assert.equal((await api('POST', '/users/teachers', tt, { fullName: 'X', email: 'x2@y.zz' })).status, 403);
 });
 

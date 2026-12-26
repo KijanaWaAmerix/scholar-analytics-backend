@@ -72,3 +72,34 @@ test('a free notice goes to a class and cannot reach another school', { skip }, 
   const bad = await post('preview', { kind: 'custom', message: 'hi' }, tok);
   assert.equal(bad.status, 400);
 });
+
+test('two exams in one message, and only the chosen class', { skip }, async () => {
+  const { Exam, Mark } = W.models();
+  const exam2 = await Exam.create({ name: 'Opener', term: 2, academicYear: '2026', class: w.A.cls._id, school: w.A.school._id, isOpen: true });
+  await Mark.create({ exam: exam2._id, subject: w.A.subject._id, class: w.A.cls._id, school: w.A.school._id, student: w.A.stu._id, score: 55, grade: 'ME2', points: 5 });
+  const tok = (await W.login(w.A.admin.email)).body.token;
+  const r = await post('preview', { kind: 'results', examGroups: [[String(exam2._id)], [String(w.A.exam._id)]], classId: String(w.A.cls._id) }, tok);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.sample, /Learner A One - Opener: ME2 55%; .*: EE2 80% \(\+25\)/);
+  const three = await post('preview', { kind: 'results', examGroups: [[String(exam2._id)], [String(w.A.exam._id)], [String(w.A.exam._id)]] }, tok);
+  assert.equal(three.status, 400);
+  const wrongClass = await post('preview', { kind: 'results', examGroups: [[String(w.A.exam._id)]], classId: String(w.B.cls._id) }, tok);
+  assert.equal(wrongClass.status, 400);
+});
+
+test('phone numbers: list a class, save cleaned numbers, refuse junk and other schools', { skip }, async () => {
+  const tok = (await W.login(w.A.admin.email)).body.token;
+  const list = await W.api('GET', '/api/sms/phones?classId=' + w.A.cls._id, { token: tok });
+  assert.equal(list.status, 200);
+  assert.equal(list.body.students.length, 2);
+  const save = await W.api('POST', '/api/sms/phones', { token: tok, body: { classId: String(w.A.cls._id), phones: [
+    { studentId: String(w.A.stu2._id), phone: '0733 000 111' },
+    { studentId: String(w.A.stu._id), phone: 'abc' },
+    { studentId: String(w.B.stu._id), phone: '0700000000' },
+  ] } });
+  assert.equal(save.body.saved, 1);
+  assert.equal(save.body.errors.length, 2);
+  const { Student } = W.models();
+  assert.equal((await Student.findById(w.A.stu2._id)).parentPhone, '+254733000111');
+  assert.equal((await Student.findById(w.B.stu._id)).parentPhone, '0711000000', 'another school learner was changed');
+});

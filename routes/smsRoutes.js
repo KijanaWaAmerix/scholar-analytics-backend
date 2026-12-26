@@ -17,6 +17,8 @@ router.use(authorize('admin','superadmin'));
 router.post('/test',     ctrl.sendTest);
 router.post('/preview',  ctrl.preview);
 router.post('/send',     ctrl.send);
+router.get ('/phones',   ctrl.phonesList);
+router.post('/phones',   ctrl.phonesSave);
 router.get ('/logs',     ctrl.logs);
 router.get ('/logs/:id', ctrl.logOne);
 

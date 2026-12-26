@@ -27,11 +27,18 @@ const segmentsOf = (text) => {
 
 const level = (avg) => getGrade(Math.round(avg))?.grade || '';
 
+const pct = (n) => (Math.round(n * 10) / 10).toString().replace(/\.0$/, '');
 const wording = {
-  results: (c) => `${c.learner}: ${c.exam} mean ${level(c.avg)} (${c.avg}%)` +
-    (c.showPosition && c.position ? `, position ${c.position}/${c.outOf}` : '') + `. Full report at school. - ${c.school}`,
+  /* one exam: "Grace Wanjiru: End Term mean ME1 (68%), position 5/42. Full report at school. - School" */
+  results: (c) => c.groups.length === 2
+    ? `${c.learner} - ${c.groups[0].name}: ${c.groups[0].avg === null ? 'absent' : level(c.groups[0].avg) + ' ' + pct(c.groups[0].avg) + '%'}; ` +
+      `${c.groups[1].name}: ${c.groups[1].avg === null ? 'absent' : level(c.groups[1].avg) + ' ' + pct(c.groups[1].avg) + '%'}` +
+      (c.groups[0].avg !== null && c.groups[1].avg !== null ? ` (${c.groups[1].avg - c.groups[0].avg >= 0 ? '+' : ''}${pct(c.groups[1].avg - c.groups[0].avg)})` : '') +
+      (c.showPosition && c.position ? `. Position ${c.position}/${c.outOf}` : '') + `. Report at school. - ${c.school}`
+    : `${c.learner}: ${c.groups[0].name} mean ${level(c.avg)} (${pct(c.avg)}%)` +
+      (c.showPosition && c.position ? `, position ${c.position}/${c.outOf}` : '') + `. Full report at school. - ${c.school}`,
   report_ready: (c) => `Dear Parent, ${c.learner}'s report for ${c.exam} is ready. Please collect it at school. - ${c.school}`,
-  at_risk: (c) => `Dear Parent, ${c.learner} scored ${c.avg}% in ${c.exam}, below the expected standard. Please visit the school. - ${c.school}`,
+  at_risk: (c) => `Dear Parent, ${c.learner} scored ${pct(c.avg)}% in ${c.exam}, below the expected standard. Please visit the school. - ${c.school}`,
 };
 const fillCustom = (tpl, c) => tpl.replace(/\{learner\}/gi, c.learner).replace(/\{school\}/gi, c.school).replace(/\{class\}/gi, c.className || '');
 
@@ -40,18 +47,25 @@ const plan = async (req) => {
   const school = req.user.school;
   const kind = String(req.body.kind || '');
   if (!['results', 'report_ready', 'at_risk', 'custom'].includes(kind)) return { error: 'Choose what to send.' };
+  if (req.body.classId && !isId(req.body.classId)) return { error: 'Invalid class.' };
 
   const schoolDoc = await School.findById(school).select('schoolName').lean();
   const schoolName = clean(schoolDoc?.schoolName || 'School', 40);
   const showPosition = req.body.showPosition === true;
-  let exams = [], examLabel = '';
+  let exams = [], examLabel = '', groupDefs = [];
 
   if (kind !== 'custom') {
-    const ids = Array.isArray(req.body.examIds) ? req.body.examIds : [];
-    if (!ids.length || ids.length > 60 || !ids.every(isId)) return { error: 'Choose an exam.' };
-    exams = await Exam.find({ _id: { $in: ids }, school }).select('name term academicYear class').lean();
+    /* one exam, or two to compare: each is a list of the same exam in several classes */
+    const raw = Array.isArray(req.body.examGroups) ? req.body.examGroups : [req.body.examIds];
+    if (!raw.length || raw.length > 2 || (kind !== 'results' && raw.length > 1)) return { error: kind === 'results' ? 'Choose one or two exams.' : 'Choose one exam.' };
+    for (const g of raw) if (!Array.isArray(g) || !g.length || g.length > 60 || !g.every(isId)) return { error: 'Choose an exam.' };
+    const all = raw.flat();
+    exams = await Exam.find({ _id: { $in: all }, school }).select('name term academicYear class').lean();
     if (!exams.length) return { error: 'Exam not found.' };
-    examLabel = `${exams[0].name} (Term ${exams[0].term} ${exams[0].academicYear})`;
+    const byId = Object.fromEntries(exams.map(e => [String(e._id), e]));
+    groupDefs = raw.map(g => g.map(id => byId[id]).filter(Boolean));
+    if (groupDefs.some(g => !g.length)) return { error: 'Exam not found.' };
+    examLabel = groupDefs.map(g => `${g[0].name} (Term ${g[0].term} ${g[0].academicYear})`).join(' + ');
   }
 
   let customText = '';
@@ -60,36 +74,50 @@ const plan = async (req) => {
     if (customText.length < 5) return { error: 'Write the message (at least 5 characters).' };
   }
 
-  /* the learners: of the chosen exams' classes, or of one class / the whole school for a free message */
+  /* the learners: of the chosen exams' classes (optionally one class), or of one class / the whole school for a free message */
   const sf = { school, isActive: true };
-  if (kind === 'custom') {
-    if (req.body.classId) { if (!isId(req.body.classId)) return { error: 'Invalid class.' }; sf.class = req.body.classId; }
-  } else sf.class = { $in: exams.map(e => e.class) };
+  if (kind === 'custom') { if (req.body.classId) sf.class = req.body.classId; }
+  else {
+    const classIds = exams.map(e => String(e.class));
+    if (req.body.classId) { if (!classIds.includes(String(req.body.classId))) return { error: 'That exam does not exist for the chosen class.' }; sf.class = req.body.classId; }
+    else sf.class = { $in: exams.map(e => e.class) };
+  }
   const students = await Student.find(sf).select('fullName parentPhone class').populate('class', 'name').lean();
 
-  /* marks → mean per learner, then position within the class */
+  /* marks → mean per learner per exam (group), then position within the class on the LAST exam */
+  const gOf = {};
+  groupDefs.forEach((g, gi) => g.forEach(e => { gOf[String(e._id)] = gi; }));
   const stats = {};
   if (kind === 'results' || kind === 'at_risk') {
     const marks = await Mark.find({ school, exam: { $in: exams.map(e => e._id) }, absent: false, score: { $ne: null } })
-      .select('student score').lean();
-    marks.forEach(m => { const k = String(m.student); (stats[k] = stats[k] || []).push(m.score); });
+      .select('student exam score').lean();
+    marks.forEach(m => {
+      const k = String(m.student), gi = gOf[String(m.exam)];
+      if (gi === undefined) return;
+      stats[k] = stats[k] || groupDefs.map(() => []);
+      stats[k][gi].push(m.score);
+    });
   }
-  const avgOf = (id) => stats[id] ? Math.round(stats[id].reduce((a, b) => a + b, 0) / stats[id].length * 10) / 10 : null;
+  const mean = (a) => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length * 10) / 10 : null;
+  const avgsOf = (id) => stats[id] ? stats[id].map(mean) : groupDefs.map(() => null);
+  const last = groupDefs.length - 1;
   const byClass = {};
-  students.forEach(s => { const a = avgOf(String(s._id)); if (a !== null) (byClass[String(s.class?._id)] = byClass[String(s.class?._id)] || []).push({ id: String(s._id), a }); });
+  students.forEach(s => { const a = avgsOf(String(s._id))[last]; if (a !== null) (byClass[String(s.class?._id)] = byClass[String(s.class?._id)] || []).push({ id: String(s._id), a }); });
   const pos = {};
   Object.values(byClass).forEach(list => { list.sort((x, y) => y.a - x.a); list.forEach((x, i) => { pos[x.id] = { position: i + 1, outOf: list.length }; }); });
 
   const out = [], noPhone = [], noResult = [], skippedPass = [];
   const seenPhone = new Set();
   for (const s of students) {
-    const avg = avgOf(String(s._id));
-    if (kind === 'results' && avg === null) { noResult.push(s.fullName); continue; }
+    const avgs = avgsOf(String(s._id));
+    const avg = avgs[last];
+    const hasAny = avgs.some(a => a !== null);
+    if (kind === 'results' && !hasAny) { noResult.push(s.fullName); continue; }
     if (kind === 'at_risk') { if (avg === null) { noResult.push(s.fullName); continue; } if (avg >= PASS_MARK) { skippedPass.push(s.fullName); continue; } }
     const phone = firstKenyanMobile(s.parentPhone);
     if (!phone) { noPhone.push({ name: s.fullName, raw: s.parentPhone || '' }); continue; }
-    const c = { learner: clean(s.fullName, 40), school: schoolName, exam: examLabel, avg, className: s.class?.name || '',
-      showPosition, ...(pos[String(s._id)] || {}) };
+    const c = { learner: clean(s.fullName, 40), school: schoolName, exam: examLabel, avg, className: s.class?.name || '', showPosition,
+      groups: groupDefs.map((g, gi) => ({ name: clean(g[0].name, 20), avg: avgs[gi] })), ...(pos[String(s._id)] || {}) };
     const message = kind === 'custom' ? fillCustom(customText, c) : wording[kind](c);
     /* one parent with two children gets both messages (they differ); an identical message to the same number is sent once */
     const key = phone + '|' + message;
@@ -114,7 +142,7 @@ exports.preview = async (req, res, next) => {
     const segments = p.out.reduce((a, m) => a + m.segments, 0);
     const since = new Date(Date.now() - 24 * 3600 * 1000);
     const dup = p.kind !== 'custom' ? await SmsLog.findOne({
-      school: p.school, kind: p.kind, exams: { $all: p.exams.map(e => e._id) }, createdAt: { $gte: since }, status: { $ne: 'stopped' },
+      school: p.school, kind: p.kind, scope: req.body.classId || 'all', exams: { $all: p.exams.map(e => e._id) }, createdAt: { $gte: since }, status: { $ne: 'stopped' },
     }).select('createdAt sent').lean() : null;
     res.status(200).json({
       success: true,
@@ -146,14 +174,14 @@ exports.send = async (req, res, next) => {
       return res.status(429).json({ success: false, message: `Daily limit: this school can send ${Math.max(left, 0)} more message(s) today (${p.out.length} needed).` });
     }
     if (p.kind !== 'custom' && req.body.force !== true) {
-      const dup = await SmsLog.findOne({ school: p.school, kind: p.kind, exams: { $all: p.exams.map(e => e._id) }, createdAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) }, status: { $ne: 'stopped' } }).lean();
+      const dup = await SmsLog.findOne({ school: p.school, kind: p.kind, scope: req.body.classId || 'all', exams: { $all: p.exams.map(e => e._id) }, createdAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) }, status: { $ne: 'stopped' } }).lean();
       if (dup) return res.status(409).json({ success: false, code: 'ALREADY_SENT', message: 'This was already sent in the last 24 hours.' });
     }
     const running = await SmsLog.findOne({ school: p.school, status: 'sending', createdAt: { $gte: new Date(Date.now() - 30 * 60 * 1000) } }).lean();
     if (running) return res.status(409).json({ success: false, message: 'Another send is still in progress. Wait for it to finish.' });
 
     const log = await SmsLog.create({
-      school: p.school, user: req.user._id, userName: req.user.fullName, kind: p.kind,
+      school: p.school, user: req.user._id, userName: req.user.fullName, kind: p.kind, scope: req.body.classId || 'all',
       exams: p.exams.map(e => e._id), label: p.kind === 'custom' ? 'Notice' : p.examLabel,
       sample: p.out[0].message, total: p.out.length,
     });
@@ -205,5 +233,42 @@ exports.sendTest = async (req, res, next) => {
     if (!phone || !message) return res.status(400).json({ success: false, message: 'Enter a valid Kenyan phone number and a message.' });
     const result = await SMS.sendSMS({ to: phone, message });
     res.status(200).json({ success: !!result.success, result: { success: !!result.success, error: result.error } });
+  } catch (e) { next(e); }
+};
+
+
+/* ── Parent phone numbers of one class: list and save ─────── */
+exports.phonesList = async (req, res, next) => {
+  try {
+    const { classId } = req.query;
+    if (!isId(classId)) return res.status(400).json({ success: false, message: 'Choose a class.' });
+    const rows = await Student.find({ school: req.user.school, class: classId, isActive: true })
+      .select('fullName admissionNo parentName parentPhone').sort({ fullName: 1 }).lean();
+    res.status(200).json({ success: true, students: rows.map(r => ({
+      _id: r._id, fullName: r.fullName, admissionNo: r.admissionNo || '', parentName: r.parentName || '',
+      parentPhone: r.parentPhone || '', valid: !!firstKenyanMobile(r.parentPhone),
+    })) });
+  } catch (e) { next(e); }
+};
+
+exports.phonesSave = async (req, res, next) => {
+  try {
+    const { classId, phones } = req.body;
+    if (!isId(classId) || !Array.isArray(phones) || phones.length > 500) return res.status(400).json({ success: false, message: 'Invalid request.' });
+    const ids = phones.map(p => p && p.studentId);
+    if (!ids.every(isId)) return res.status(400).json({ success: false, message: 'Invalid learner.' });
+    const mine = new Set((await Student.find({ _id: { $in: ids }, school: req.user.school, class: classId }).select('_id').lean()).map(x => String(x._id)));
+    const bad = [];
+    let saved = 0;
+    for (const p of phones) {
+      if (!mine.has(String(p.studentId))) { bad.push({ studentId: p.studentId, error: 'Learner not in this class.' }); continue; }
+      const raw = clean(p.phone, 40);
+      if (raw === '') { await Student.updateOne({ _id: p.studentId, school: req.user.school }, { $unset: { parentPhone: 1 } }); saved++; continue; }
+      const num = firstKenyanMobile(raw);
+      if (!num) { bad.push({ studentId: p.studentId, error: 'Not a valid Kenyan mobile number.' }); continue; }
+      await Student.updateOne({ _id: p.studentId, school: req.user.school }, { parentPhone: num });
+      saved++;
+    }
+    res.status(200).json({ success: true, saved, errors: bad });
   } catch (e) { next(e); }
 };

@@ -14,7 +14,7 @@ const authorize = (...roles) => (req, res, next) => {
 router.use(protect, checkSchool);
 
 router.get('/',         ctrl.getSettings);
-router.put('/school',   ctrl.updateSchoolInfo);
+router.put('/school',   authorize('admin', 'superadmin'), ctrl.updateSchoolInfo);
 router.put('/password', ctrl.changePassword);
 
 /* Class teacher + subject teacher names (Reports page) */

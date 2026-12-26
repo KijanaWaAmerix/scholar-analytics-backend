@@ -50,6 +50,13 @@ exports.updateSchoolInfo = async (req, res, next) => {
       termOpeningDate, termClosingDate, nextTermDate,
     } = req.body;
 
+    if (currentTerm !== undefined && currentTerm !== '' && ![1, 2, 3].includes(Number(currentTerm))) {
+      return res.status(400).json({ success: false, message: 'Term must be 1, 2 or 3.' });
+    }
+    if (currentYear !== undefined && currentYear !== '' && !/^(19|20)\d{2}$/.test(String(currentYear).trim())) {
+      return res.status(400).json({ success: false, message: 'Academic year must be four digits, e.g. 2027.' });
+    }
+
     const school = await School.findById(req.user.school);
 
     if (!school) {
@@ -71,7 +78,7 @@ exports.updateSchoolInfo = async (req, res, next) => {
 
     if (!school.academic) school.academic = {};
     if (currentTerm)     school.academic.currentTerm     = Number(currentTerm);
-    if (currentYear)     school.academic.currentYear     = currentYear;
+    if (currentYear)     school.academic.currentYear     = String(currentYear).trim();
     if (termOpeningDate) school.academic.termOpeningDate = termOpeningDate;
     if (termClosingDate) school.academic.termClosingDate = termClosingDate;
     if (nextTermDate)    school.academic.nextTermDate    = nextTermDate;

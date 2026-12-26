@@ -72,6 +72,33 @@ const findOwnTeacher = async (req, res) => {
   return teacher;
 };
 
+const ClassModel = require('../models/Class');
+const isId = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
+
+/* Class teacher of: sets Class.classTeacher for the chosen classes (one class teacher per class) and frees
+   the classes this teacher no longer has. Returns who each taken-over class belonged to before. */
+const assignClasses = async (school, teacher, classIds) => {
+  if (!Array.isArray(classIds) || teacher.role !== 'teacher') return [];
+  const ids = [...new Set(classIds.filter(isId).map(String))].slice(0, 30);
+  const valid = await ClassModel.find({ _id: { $in: ids }, school }).populate('classTeacher', 'fullName').select('name classTeacher classTeacherName').lean();
+  const validIds = valid.map(c => c._id);
+  const taken = valid.filter(c => c.classTeacher && String(c.classTeacher._id) !== String(teacher._id))
+    .map(c => ({ className: c.name, from: c.classTeacher.fullName }));
+  await ClassModel.updateMany({ school, classTeacher: teacher._id, _id: { $nin: validIds } }, { classTeacher: null });
+  if (validIds.length) {
+    await ClassModel.updateMany({ school, _id: { $in: validIds } }, { classTeacher: teacher._id });
+    /* the name printed on report cards: fill it in when still empty */
+    await ClassModel.updateMany({ school, _id: { $in: validIds }, $or: [{ classTeacherName: '' }, { classTeacherName: null }, { classTeacherName: { $exists: false } }] }, { classTeacherName: teacher.fullName });
+  }
+  return taken;
+};
+const classesOf = async (school, userIds) => {
+  const rows = await ClassModel.find({ school, classTeacher: { $in: userIds } }).select('name classTeacher').lean();
+  const map = {};
+  rows.forEach(c => { (map[String(c.classTeacher)] = map[String(c.classTeacher)] || []).push({ _id: c._id, name: c.name }); });
+  return map;
+};
+
 const publicUser = (u) => ({
   _id           : u._id,
   fullName      : u.fullName,
@@ -99,7 +126,8 @@ exports.getSchoolUsers = async (req, res, next) => {
       .sort({ role: 1, fullName: 1 })
       .lean();
 
-    res.status(200).json({ success: true, count: users.length, users });
+    const byUser = await classesOf(req.user.school, users.map(u => u._id));
+    res.status(200).json({ success: true, count: users.length, users: users.map(u => ({ ...u, classTeacherOf: byUser[String(u._id)] || [] })) });
   } catch (error) {
     next(error);
   }
@@ -169,10 +197,13 @@ const createStaff = (role, label, limit) => async (req, res, next) => {
       isAccountSetup: true,       // can sign in straight away
     });
 
+    const taken = await assignClasses(req.user.school, teacher, req.body.classIds);
+
     res.status(201).json({
       success    : true,
       message    : `${label[0].toUpperCase()}${label.slice(1)} account created for ${fullName}.`,
       user       : publicUser(teacher),
+      reassigned : taken,
       credentials: { email, password, generated },
     });
   } catch (error) {
@@ -230,11 +261,13 @@ exports.updateTeacher = async (req, res, next) => {
     }
 
     await teacher.save();
+    const taken = await assignClasses(req.user.school, teacher, req.body.classIds);
 
     res.status(200).json({
       success: true,
       message: 'Teacher details updated.',
       user   : publicUser(teacher),
+      reassigned: taken,
     });
   } catch (error) {
     next(error);

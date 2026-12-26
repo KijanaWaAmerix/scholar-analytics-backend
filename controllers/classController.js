@@ -274,7 +274,19 @@ const deleteClass = async (req, res, next) => {
   }
 };
 
+/* GET /api/classes/mine — the classes this person manages (admin: all). The website uses it to show or hide buttons. */
+const myClasses = async (req, res, next) => {
+  try {
+    const { isAdmin } = require('../utils/classAccess');
+    const filter = { school: req.user.school };
+    if (!isAdmin(req.user)) filter.classTeacher = req.user._id;
+    const rows = await Class.find(filter).select('name grade stream').sort({ grade: 1, name: 1 }).lean();
+    res.status(200).json({ success: true, admin: isAdmin(req.user), classes: rows });
+  } catch (error) { next(error); }
+};
+
 module.exports = {
+  myClasses,
   getAllClasses,
   getClass,
   createClass,

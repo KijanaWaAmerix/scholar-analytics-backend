@@ -12,7 +12,8 @@ const authorize = (...roles) => (req, res, next) => {
 
 /* a locked or suspended school is stopped here for every school route, not only in the website */
 router.use(protect, checkSchool);
-router.use(authorize('admin','superadmin'));
+/* administrators, and class teachers (each controller then limits a teacher to their own class) */
+router.use(authorize('admin','superadmin','teacher'));
 
 router.post('/test',     ctrl.sendTest);
 router.post('/preview',  ctrl.preview);

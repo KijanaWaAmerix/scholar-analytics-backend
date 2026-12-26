@@ -11,6 +11,7 @@ const School   = require('../models/School');
 const SmsLog   = require('../models/SmsLog');
 const { getGrade } = require('../utils/gradingEngine');
 const { firstKenyanMobile } = require('../utils/phone');
+const { isAdmin, myClassIds, canManageClass, deny } = require('../utils/classAccess');
 
 const PRICE_KES   = Number(process.env.SMS_PRICE_KES) || 0.20;   /* Ping Africa list price per SMS */
 const DAILY_LIMIT = Number(process.env.SMS_DAILY_LIMIT) || 1500; /* messages per school per day */
@@ -135,8 +136,17 @@ const sentToday = async (school) => {
 };
 
 /* ── PREVIEW: nothing is sent ─────────────────────────────── */
+/* A class teacher may message only the parents of their own class; an administrator, anyone. */
+const scopeOk = async (req, res) => {
+  if (isAdmin(req.user)) return true;
+  if (req.body.classId && await canManageClass(req.user, req.body.classId)) return true;
+  deny(res, 'Choose one of your own classes. Only a class teacher can message that class\'s parents.');
+  return false;
+};
+
 exports.preview = async (req, res, next) => {
   try {
+    if (!(await scopeOk(req, res))) return;
     const p = await plan(req);
     if (p.error) return res.status(400).json({ success: false, message: p.error });
     const segments = p.out.reduce((a, m) => a + m.segments, 0);
@@ -161,6 +171,7 @@ exports.preview = async (req, res, next) => {
 /* ── SEND: confirmed; works in the background, progress is read from the log ── */
 exports.send = async (req, res, next) => {
   try {
+    if (!(await scopeOk(req, res))) return;
     if (req.body.confirm !== true) return res.status(400).json({ success: false, message: 'Confirm the preview first.' });
     if (!process.env.PING_API_KEY && !process.env.AT_API_KEY && process.env.SMS_DRY_RUN !== '1') {
       return res.status(503).json({ success: false, message: 'SMS is not set up on the server yet (missing PING_API_KEY).' });
@@ -211,7 +222,8 @@ exports.send = async (req, res, next) => {
 
 exports.logs = async (req, res, next) => {
   try {
-    const rows = await SmsLog.find({ school: req.user.school }).sort({ createdAt: -1 }).limit(20).select('-failures').lean();
+    const lf = { school: req.user.school }; if (!isAdmin(req.user)) lf.user = req.user._id;
+    const rows = await SmsLog.find(lf).sort({ createdAt: -1 }).limit(20).select('-failures').lean();
     res.status(200).json({ success: true, logs: rows });
   } catch (e) { next(e); }
 };
@@ -219,7 +231,8 @@ exports.logs = async (req, res, next) => {
 exports.logOne = async (req, res, next) => {
   try {
     if (!isId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid id.' });
-    const row = await SmsLog.findOne({ _id: req.params.id, school: req.user.school }).lean();
+    const lf = { _id: req.params.id, school: req.user.school }; if (!isAdmin(req.user)) lf.user = req.user._id;
+    const row = await SmsLog.findOne(lf).lean();
     if (!row) return res.status(404).json({ success: false, message: 'Not found.' });
     res.status(200).json({ success: true, log: row });
   } catch (e) { next(e); }
@@ -228,6 +241,7 @@ exports.logOne = async (req, res, next) => {
 /* ── test box in Settings ─────────────────────────────────── */
 exports.sendTest = async (req, res, next) => {
   try {
+    if (!isAdmin(req.user)) return deny(res, 'Only an administrator can send a test SMS.');
     const phone = firstKenyanMobile(req.body.phone);
     const message = clean(req.body.message, 160);
     if (!phone || !message) return res.status(400).json({ success: false, message: 'Enter a valid Kenyan phone number and a message.' });
@@ -242,6 +256,7 @@ exports.phonesList = async (req, res, next) => {
   try {
     const { classId } = req.query;
     if (!isId(classId)) return res.status(400).json({ success: false, message: 'Choose a class.' });
+    if (!(await canManageClass(req.user, classId))) return deny(res);
     const rows = await Student.find({ school: req.user.school, class: classId, isActive: true })
       .select('fullName admissionNo parentName parentPhone').sort({ fullName: 1 }).lean();
     res.status(200).json({ success: true, students: rows.map(r => ({
@@ -255,6 +270,7 @@ exports.phonesSave = async (req, res, next) => {
   try {
     const { classId, phones } = req.body;
     if (!isId(classId) || !Array.isArray(phones) || phones.length > 500) return res.status(400).json({ success: false, message: 'Invalid request.' });
+    if (!(await canManageClass(req.user, classId))) return deny(res);
     const ids = phones.map(p => p && p.studentId);
     if (!ids.every(isId)) return res.status(400).json({ success: false, message: 'Invalid learner.' });
     const mine = new Set((await Student.find({ _id: { $in: ids }, school: req.user.school, class: classId }).select('_id').lean()).map(x => String(x._id)));

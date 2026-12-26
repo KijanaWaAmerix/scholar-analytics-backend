@@ -18,6 +18,9 @@ exports.getMarkSheet = async (req, res, next) => {
   try {
     const { classId, examId, subjectId } = req.query;
     const school = req.user.school;
+    if (!(await require('../utils/classAccess').canTeachClass(req.user, classId))) {
+      return res.status(403).json({ success: false, message: 'You do not teach this class. Ask your administrator to tick it for you.' });
+    }
 
     if (!classId || !examId || !subjectId) {
       return res.status(400).json({
@@ -88,6 +91,9 @@ exports.bulkSaveMarks = async (req, res, next) => {
   try {
     const { examId, subjectId, classId, marks } = req.body;
     const school = req.user.school;
+    if (!(await require('../utils/classAccess').canTeachClass(req.user, classId))) {
+      return res.status(403).json({ success: false, message: 'You do not teach this class. Ask your administrator to tick it for you.' });
+    }
 
     if (!examId || !subjectId || !classId || !marks?.length) {
       return res.status(400).json({
@@ -211,6 +217,9 @@ exports.getClassMarks = async (req, res, next) => {
   try {
     const { classId, examId } = req.query;
     const school = req.user.school;
+    if (!(await require('../utils/classAccess').canTeachClass(req.user, classId))) {
+      return res.status(403).json({ success: false, message: 'You do not teach this class. Ask your administrator to tick it for you.' });
+    }
 
     const marks = await Mark.find({ class:classId, exam:examId, school })
       .populate('student', 'fullName upiNumber assessmentNo gender')

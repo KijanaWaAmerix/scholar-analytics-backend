@@ -99,7 +99,7 @@ exports.apply = async (req, res, next) => {
         let ct = null, ctName = '';
         if (teacherOpt === 'keep') { ct = from.classTeacher || null; ctName = from.classTeacherName || ''; }
         else if (isId(teacherOpt) && teacherIds.has(String(teacherOpt))) { ct = teacherOpt; ctName = (await User.findById(teacherOpt).select('fullName').lean())?.fullName || ''; }
-        t = await Class.create({ name, grade, stream: from.stream || null, school, academicYear: toYear, capacity: from.capacity || 45, classTeacher: ct, classTeacherName: ctName, isActive: true });
+        t = await Class.create({ name, grade, stream: from.stream || null, school, academicYear: toYear, capacity: from.capacity || 45, classTeacher: ct, teachers: from.teachers || [], classTeacherName: ctName, isActive: true });
         created.push(t._id);
       }
       /* subjects: every active subject of the old class that the new class does not have yet */

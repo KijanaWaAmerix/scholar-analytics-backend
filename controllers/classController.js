@@ -27,6 +27,12 @@ const getAllClasses = async (req, res, next) => {
     /* classes of past years are archived (isActive false) by "Promote learners"; they are hidden unless asked for */
     else if (req.query.archived !== '1') filter.isActive = { $ne: false };
 
+    /* a teacher sees the classes they teach (ticked by the admin) */
+    if (req.user.role === 'teacher') {
+      const mine = await require('../utils/classAccess').teachingClassIds(req.user);
+      filter._id = { $in: mine };
+    }
+
     const classes = await Class.find(filter)
       .populate('classTeacher', 'fullName email')
       .sort({ grade: 1, name: 1 })

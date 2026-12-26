@@ -8,6 +8,7 @@ const Student  = require('../models/Student');
 const Mark     = require('../models/Mark');
 const Exam     = require('../models/Exam');
 const School   = require('../models/School');
+const Class    = require('../models/Class');
 const SmsLog   = require('../models/SmsLog');
 const { getGrade } = require('../utils/gradingEngine');
 const { firstKenyanMobile } = require('../utils/phone');
@@ -44,11 +45,21 @@ const wording = {
 const fillCustom = (tpl, c) => tpl.replace(/\{learner\}/gi, c.learner).replace(/\{school\}/gi, c.school).replace(/\{class\}/gi, c.className || '');
 
 /* Works out who would get what. Used by both preview and send so they can never disagree. */
+const scopeOf = (req) => req.body.classId || (Array.isArray(req.body.grades) ? 'g' + [...new Set(req.body.grades.map(Number))].sort((a, b) => a - b).join(',') : 'all');
+
 const plan = async (req) => {
   const school = req.user.school;
   const kind = String(req.body.kind || '');
   if (!['results', 'report_ready', 'at_risk', 'custom'].includes(kind)) return { error: 'Choose what to send.' };
   if (req.body.classId && !isId(req.body.classId)) return { error: 'Invalid class.' };
+  /* grades 1–12 chosen by the administrator (e.g. all of Grade 1 to Grade 9): every class of those grades */
+  let gradeClassIds = null;
+  if (req.body.grades !== undefined) {
+    const gs = Array.isArray(req.body.grades) ? [...new Set(req.body.grades.map(Number))] : [];
+    if (!gs.length || gs.length > 12 || !gs.every(g => Number.isInteger(g) && g >= 1 && g <= 12)) return { error: 'Choose at least one grade.' };
+    gradeClassIds = (await Class.find({ school, grade: { $in: gs } }).select('_id').lean()).map(c => String(c._id));
+    if (!gradeClassIds.length) return { error: 'There are no classes in those grades.' };
+  }
 
   const schoolDoc = await School.findById(school).select('schoolName').lean();
   const schoolName = clean(schoolDoc?.schoolName || 'School', 40);
@@ -77,13 +88,16 @@ const plan = async (req) => {
 
   /* the learners: of the chosen exams' classes (optionally one class), or of one class / the whole school for a free message */
   const sf = { school, isActive: true };
-  if (kind === 'custom') { if (req.body.classId) sf.class = req.body.classId; }
+  if (kind === 'custom') {
+    if (req.body.classId) sf.class = req.body.classId;
+    else if (gradeClassIds) sf.class = { $in: gradeClassIds };
+  }
   else {
     const classIds = exams.map(e => String(e.class));
     if (req.body.classId) { if (!classIds.includes(String(req.body.classId))) return { error: 'That exam does not exist for the chosen class.' }; sf.class = req.body.classId; }
-    else sf.class = { $in: exams.map(e => e.class) };
+    else sf.class = { $in: exams.map(e => e.class).filter(c => !gradeClassIds || gradeClassIds.includes(String(c))) };
   }
-  const students = await Student.find(sf).select('fullName parentPhone class').populate('class', 'name').lean();
+  const students = await Student.find(sf).select('fullName parentPhone class').populate('class', 'name grade').lean();
 
   /* marks → mean per learner per exam (group), then position within the class on the LAST exam */
   const gOf = {};
@@ -124,7 +138,7 @@ const plan = async (req) => {
     const key = phone + '|' + message;
     if (seenPhone.has(key)) continue;
     seenPhone.add(key);
-    out.push({ student: s._id, name: s.fullName, phone, message, segments: segmentsOf(message) });
+    out.push({ student: s._id, name: s.fullName, phone, message, segments: segmentsOf(message), grade: s.class?.grade });
   }
   return { kind, exams, examLabel, out, noPhone, noResult, skippedPass, school, schoolName };
 };
@@ -136,27 +150,19 @@ const sentToday = async (school) => {
 };
 
 /* ── PREVIEW: nothing is sent ─────────────────────────────── */
-/* A class teacher may message only the parents of their own class; an administrator, anyone. */
-const scopeOk = async (req, res) => {
-  if (isAdmin(req.user)) return true;
-  if (req.body.classId && await canManageClass(req.user, req.body.classId)) return true;
-  deny(res, 'Choose one of your own classes. Only a class teacher can message that class\'s parents.');
-  return false;
-};
-
 exports.preview = async (req, res, next) => {
   try {
-    if (!(await scopeOk(req, res))) return;
     const p = await plan(req);
     if (p.error) return res.status(400).json({ success: false, message: p.error });
     const segments = p.out.reduce((a, m) => a + m.segments, 0);
     const since = new Date(Date.now() - 24 * 3600 * 1000);
     const dup = p.kind !== 'custom' ? await SmsLog.findOne({
-      school: p.school, kind: p.kind, scope: req.body.classId || 'all', exams: { $all: p.exams.map(e => e._id) }, createdAt: { $gte: since }, status: { $ne: 'stopped' },
+      school: p.school, kind: p.kind, scope: scopeOf(req), exams: { $all: p.exams.map(e => e._id) }, createdAt: { $gte: since }, status: { $ne: 'stopped' },
     }).select('createdAt sent').lean() : null;
     res.status(200).json({
       success: true,
       recipients: p.out.length, segments,
+      byGrade: Object.entries(p.out.reduce((m, x) => { const g = x.grade ?? '?'; m[g] = (m[g] || 0) + 1; return m; }, {})).map(([grade, count]) => ({ grade, count })).sort((a, b) => a.grade - b.grade),
       estimatedCostKES: Math.round(segments * PRICE_KES * 100) / 100,
       sample: p.out[0]?.message || '',
       sampleLength: p.out[0]?.message.length || 0,
@@ -171,7 +177,6 @@ exports.preview = async (req, res, next) => {
 /* ── SEND: confirmed; works in the background, progress is read from the log ── */
 exports.send = async (req, res, next) => {
   try {
-    if (!(await scopeOk(req, res))) return;
     if (req.body.confirm !== true) return res.status(400).json({ success: false, message: 'Confirm the preview first.' });
     if (!process.env.PING_API_KEY && !process.env.AT_API_KEY && process.env.SMS_DRY_RUN !== '1') {
       return res.status(503).json({ success: false, message: 'SMS is not set up on the server yet (missing PING_API_KEY).' });
@@ -185,14 +190,14 @@ exports.send = async (req, res, next) => {
       return res.status(429).json({ success: false, message: `Daily limit: this school can send ${Math.max(left, 0)} more message(s) today (${p.out.length} needed).` });
     }
     if (p.kind !== 'custom' && req.body.force !== true) {
-      const dup = await SmsLog.findOne({ school: p.school, kind: p.kind, scope: req.body.classId || 'all', exams: { $all: p.exams.map(e => e._id) }, createdAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) }, status: { $ne: 'stopped' } }).lean();
+      const dup = await SmsLog.findOne({ school: p.school, kind: p.kind, scope: scopeOf(req), exams: { $all: p.exams.map(e => e._id) }, createdAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) }, status: { $ne: 'stopped' } }).lean();
       if (dup) return res.status(409).json({ success: false, code: 'ALREADY_SENT', message: 'This was already sent in the last 24 hours.' });
     }
     const running = await SmsLog.findOne({ school: p.school, status: 'sending', createdAt: { $gte: new Date(Date.now() - 30 * 60 * 1000) } }).lean();
     if (running) return res.status(409).json({ success: false, message: 'Another send is still in progress. Wait for it to finish.' });
 
     const log = await SmsLog.create({
-      school: p.school, user: req.user._id, userName: req.user.fullName, kind: p.kind, scope: req.body.classId || 'all',
+      school: p.school, user: req.user._id, userName: req.user.fullName, kind: p.kind, scope: scopeOf(req),
       exams: p.exams.map(e => e._id), label: p.kind === 'custom' ? 'Notice' : p.examLabel,
       sample: p.out[0].message, total: p.out.length,
     });

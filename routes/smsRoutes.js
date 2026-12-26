@@ -12,14 +12,15 @@ const authorize = (...roles) => (req, res, next) => {
 
 /* a locked or suspended school is stopped here for every school route, not only in the website */
 router.use(protect, checkSchool);
-/* administrators, and class teachers (each controller then limits a teacher to their own class) */
-router.use(authorize('admin','superadmin','teacher'));
+/* Sending and the message log: administrators only.
+   Parents' phone numbers: administrators and the class teacher of that class (the controller checks the class). */
+router.get ('/phones',   authorize('admin','superadmin','teacher'), ctrl.phonesList);
+router.post('/phones',   authorize('admin','superadmin','teacher'), ctrl.phonesSave);
 
+router.use(authorize('admin','superadmin'));
 router.post('/test',     ctrl.sendTest);
 router.post('/preview',  ctrl.preview);
 router.post('/send',     ctrl.send);
-router.get ('/phones',   ctrl.phonesList);
-router.post('/phones',   ctrl.phonesSave);
 router.get ('/logs',     ctrl.logs);
 router.get ('/logs/:id', ctrl.logOne);
 

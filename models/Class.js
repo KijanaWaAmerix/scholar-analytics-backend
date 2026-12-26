@@ -39,6 +39,8 @@ const classSchema = new mongoose.Schema(
       required : [true, 'School is required'],
     },
 
+    /* teachers who teach this class: they enter and download its marks (the class teacher always does too) */
+    teachers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     classTeacher: {
       type    : mongoose.Schema.Types.ObjectId,
       ref     : 'User',

@@ -92,6 +92,21 @@ const assignClasses = async (school, teacher, classIds) => {
   }
   return taken;
 };
+/* Classes taught: Class.teachers. Unlike class teacher, many teachers can teach one class. */
+const assignTeaching = async (school, teacher, classIds) => {
+  if (!Array.isArray(classIds) || teacher.role !== 'teacher') return;
+  const ids = [...new Set(classIds.filter(isId).map(String))].slice(0, 60);
+  const valid = await ClassModel.find({ _id: { $in: ids }, school }).select('_id').lean();
+  const validIds = valid.map(c => c._id);
+  await ClassModel.updateMany({ school, teachers: teacher._id, _id: { $nin: validIds } }, { $pull: { teachers: teacher._id } });
+  if (validIds.length) await ClassModel.updateMany({ school, _id: { $in: validIds } }, { $addToSet: { teachers: teacher._id } });
+};
+const teachingOf = async (school, userIds) => {
+  const rows = await ClassModel.find({ school, teachers: { $in: userIds } }).select('name grade teachers').sort({ grade: 1, name: 1 }).lean();
+  const map = {};
+  rows.forEach(c => (c.teachers || []).forEach(t => { (map[String(t)] = map[String(t)] || []).push({ _id: c._id, name: c.name, grade: c.grade }); }));
+  return map;
+};
 const classesOf = async (school, userIds) => {
   const rows = await ClassModel.find({ school, classTeacher: { $in: userIds } }).select('name classTeacher').lean();
   const map = {};
@@ -126,8 +141,10 @@ exports.getSchoolUsers = async (req, res, next) => {
       .sort({ role: 1, fullName: 1 })
       .lean();
 
-    const byUser = await classesOf(req.user.school, users.map(u => u._id));
-    res.status(200).json({ success: true, count: users.length, users: users.map(u => ({ ...u, classTeacherOf: byUser[String(u._id)] || [] })) });
+    const ids = users.map(u => u._id);
+    const byUser = await classesOf(req.user.school, ids);
+    const taught = await teachingOf(req.user.school, ids);
+    res.status(200).json({ success: true, count: users.length, users: users.map(u => ({ ...u, classTeacherOf: byUser[String(u._id)] || [], teachesClasses: taught[String(u._id)] || [] })) });
   } catch (error) {
     next(error);
   }
@@ -198,6 +215,7 @@ const createStaff = (role, label, limit) => async (req, res, next) => {
     });
 
     const taken = await assignClasses(req.user.school, teacher, req.body.classIds);
+    await assignTeaching(req.user.school, teacher, req.body.teachClassIds);
 
     res.status(201).json({
       success    : true,
@@ -262,6 +280,7 @@ exports.updateTeacher = async (req, res, next) => {
 
     await teacher.save();
     const taken = await assignClasses(req.user.school, teacher, req.body.classIds);
+    await assignTeaching(req.user.school, teacher, req.body.teachClassIds);
 
     res.status(200).json({
       success: true,

@@ -14,8 +14,10 @@ const authorize = (...roles) => (req, res, next) => {
 router.use(protect, checkSchool);
 router.use(authorize('admin','superadmin'));
 
-router.post('/test',           ctrl.sendTest);
-router.post('/notify-at-risk', ctrl.notifyAtRisk);
-router.post('/notify-results', ctrl.notifyResults);
+router.post('/test',     ctrl.sendTest);
+router.post('/preview',  ctrl.preview);
+router.post('/send',     ctrl.send);
+router.get ('/logs',     ctrl.logs);
+router.get ('/logs/:id', ctrl.logOne);
 
 module.exports = router;

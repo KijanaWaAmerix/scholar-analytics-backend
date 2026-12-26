@@ -88,6 +88,8 @@ const sendViaAfricasTalking = async ({ to, message }) => {
    SEND SINGLE SMS
 ══════════════════════════════════════════════════════════ */
 exports.sendSMS = async ({ to, message }) => {
+  /* tests set SMS_DRY_RUN=1 so nothing is ever sent (or charged) */
+  if (process.env.SMS_DRY_RUN === '1') return { success: true, dry: true, number: toE164(to) };
   try {
     return process.env.PING_API_KEY
       ? await sendViaPing({ to, message })

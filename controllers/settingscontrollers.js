@@ -133,7 +133,12 @@ exports.changePassword = async (req, res, next) => {
 
     /* the new password ends older logins, so this device gets a fresh token to stay signed in */
     const jwt = require('jsonwebtoken');
-    const token = jwt.sign({ id: user._id, sid: user.sessionId }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: process.env.JWT_EXPIRE || '2d' });
+    const sid = require('crypto').randomBytes(16).toString('hex');
+    const token = jwt.sign({ id: user._id, sid }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: process.env.JWT_EXPIRE || '2d' });
+    const S = require('../utils/sessions');
+    /* a password change signs out every other device: only this one stays */
+    await User.updateOne({ _id: user._id }, { $set: { sessions: [S.entryFor(sid, token, req)] }, $unset: { sessionId: 1 } });
+    require('../middleware/authMiddleware').forgetUser(user._id);
 
     res.status(200).json({
       success: true,

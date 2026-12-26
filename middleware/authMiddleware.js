@@ -11,6 +11,7 @@ const User = require('../models/User');
    therefore cut off within half a minute instead of instantly. */
 const CACHE_MS = 30 * 1000;
 const userCache   = new Map();
+const { hasSession } = require('../utils/sessions');
 const schoolCache = new Map();
 const remember = (map, id, value) => {
   if (map.size > 2000) map.clear();
@@ -75,7 +76,7 @@ exports.protect = async (req, res, next) => {
     let user = fresh ? null : recall(userCache, decoded.id);
     if (!user) {
       user = await User.findById(decoded.id)
-        .select('-password')
+        .select('-password +sessions')
         .lean();
       if (user && !fresh) remember(userCache, decoded.id, user);
     }
@@ -94,12 +95,12 @@ exports.protect = async (req, res, next) => {
       });
     }
 
-    /* One device at a time: a newer login on another device replaces this one */
-    if (!imp && user.sessionId && decoded.sid !== user.sessionId) {
+    /* Up to 3 devices at a time: a fourth login signs out the oldest one */
+    if (!imp && (decoded.sid || user.sessionId || (user.sessions && user.sessions.length)) && !hasSession(user, decoded.sid)) {
       return res.status(401).json({
         success  : false,
         errorCode: 'SESSION_REPLACED',
-        message  : 'You were signed out because this account signed in on another device.',
+        message  : 'You were signed out: this account is signed in on three other devices, or it was signed out by an administrator.',
       });
     }
 
@@ -123,7 +124,8 @@ exports.protect = async (req, res, next) => {
     }
 
     /* Attach user to request */
-    req.user = { ...user };
+    const { sessions: _s, ...safeUser } = user;   /* device list stays out of req.user */
+    req.user = safeUser;
     req.impersonating = imp;
     next();
 

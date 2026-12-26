@@ -31,8 +31,8 @@ const generateJWT = (userId, sid) => {
 /* ══════════════════════════════════════════════════════════
    HELPER — Send token response
 ══════════════════════════════════════════════════════════ */
-const sendTokenResponse = async (user, statusCode, res) => {
-  /* One device at a time: this login becomes the only valid one, any other device is signed out */
+const sendTokenResponse = async (user, statusCode, res, req, endOthers = false) => {
+  /* Up to 3 devices at a time: this login is added, and the device signed in longest drops off when there are already 3 */
   const sid   = require('crypto').randomBytes(16).toString('hex');
   const token = generateJWT(user._id, sid);
 
@@ -56,7 +56,13 @@ const sendTokenResponse = async (user, statusCode, res) => {
   }
 
   /* Update last login */
-  await User.findByIdAndUpdate(user._id, { lastLogin: new Date(), sessionId: sid });
+  const S = require('../utils/sessions');
+  const cur = await User.findById(user._id).select('+sessions passwordChangedAt').lean();
+  await User.findByIdAndUpdate(user._id, {
+    lastLogin: new Date(),
+    sessions : S.withNew(endOthers ? {} : (cur || {}), S.entryFor(sid, token, req)),   /* a new password signs every other device out */
+    $unset   : { sessionId: 1 },
+  });
   forgetUser(user._id);
 
   res.status(statusCode).json({
@@ -133,7 +139,7 @@ const login = async (req, res, next) => {
     }
 
     /* All good — send token */
-    await sendTokenResponse(user, 200, res);
+    await sendTokenResponse(user, 200, res, req);
 
   } catch (error) {
     next(error);
@@ -462,7 +468,7 @@ const resetPassword = async (req, res, next) => {
     }
 
     /* Log them in immediately */
-    await sendTokenResponse(user, 200, res);
+    await sendTokenResponse(user, 200, res, req, true);
 
   } catch (error) {
     next(error);
@@ -525,7 +531,7 @@ const setupAccount = async (req, res, next) => {
     await user.save();
 
     /* Log them in */
-    await sendTokenResponse(user, 200, res);
+    await sendTokenResponse(user, 200, res, req);
 
   } catch (error) {
     next(error);
@@ -583,7 +589,7 @@ const updatePassword = async (req, res, next) => {
       name  : user.fullName,
     });
 
-    await sendTokenResponse(user, 200, res);
+    await sendTokenResponse(user, 200, res, req, true);
 
   } catch (error) {
     next(error);
@@ -629,7 +635,15 @@ const updateProfile = async (req, res, next) => {
    POST /api/auth/logout
    Protected
 ══════════════════════════════════════════════════════════ */
-const logout = (req, res) => {
+const logout = async (req, res) => {
+  /* end only this device's login */
+  try {
+    const sid = jwt.decode(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''))?.sid;
+    if (sid) {
+      await User.updateOne({ _id: req.user._id }, { $pull: { sessions: { sid } } });
+      require('../middleware/authMiddleware').forgetUser(req.user._id);
+    }
+  } catch { /* signing out must never fail */ }
   res.status(200).json({
     success : true,
     message : 'Logged out successfully.',

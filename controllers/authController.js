@@ -31,7 +31,7 @@ const generateJWT = (userId, sid) => {
 /* ══════════════════════════════════════════════════════════
    HELPER — Send token response
 ══════════════════════════════════════════════════════════ */
-const sendTokenResponse = async (user, statusCode, res, req) => {
+const sendTokenResponse = async (user, statusCode, res, req, endOthers = false) => {
   /* Up to 3 devices at a time: this login is added, and the device signed in longest drops off when there are already 3 */
   const sid   = require('crypto').randomBytes(16).toString('hex');
   const token = generateJWT(user._id, sid);
@@ -60,7 +60,7 @@ const sendTokenResponse = async (user, statusCode, res, req) => {
   const cur = await User.findById(user._id).select('+sessions passwordChangedAt').lean();
   await User.findByIdAndUpdate(user._id, {
     lastLogin: new Date(),
-    sessions : S.withNew(cur || {}, S.entryFor(sid, token, req)),
+    sessions : S.withNew(endOthers ? {} : (cur || {}), S.entryFor(sid, token, req)),   /* a new password signs every other device out */
     $unset   : { sessionId: 1 },
   });
   forgetUser(user._id);
@@ -468,7 +468,7 @@ const resetPassword = async (req, res, next) => {
     }
 
     /* Log them in immediately */
-    await sendTokenResponse(user, 200, res, req);
+    await sendTokenResponse(user, 200, res, req, true);
 
   } catch (error) {
     next(error);
@@ -589,7 +589,7 @@ const updatePassword = async (req, res, next) => {
       name  : user.fullName,
     });
 
-    await sendTokenResponse(user, 200, res, req);
+    await sendTokenResponse(user, 200, res, req, true);
 
   } catch (error) {
     next(error);

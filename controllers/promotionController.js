@@ -150,6 +150,10 @@ exports.apply = async (req, res, next) => {
       }
     }
 
+    if (!items.length) {                       /* nothing changed (e.g. run twice): leave no record behind */
+      await PromotionBatch.deleteOne({ _id: batch._id });
+      return res.status(200).json({ success: true, batchId: null, counts, classesCreated: 0 });
+    }
     batch.createdClasses = created; batch.archivedClasses = archived; batch.counts = counts; batch.items = items; batch.status = 'done';
     await batch.save();
     res.status(200).json({ success: true, batchId: batch._id, counts, classesCreated: created.length });

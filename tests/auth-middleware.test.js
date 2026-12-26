@@ -87,7 +87,38 @@ test('an active school passes and a superadmin skips the school check', async ()
   assert.equal((await run(checkSchool, { user: { role: 'superadmin' } })).nexted, true);
 });
 
-/* ── one device at a time ───────────────────────────────── */
+/* ── up to three devices ───────────────────────────────── */
+const inAnHour = () => new Date(Date.now() + 3600e3);
+test('every listed device is accepted, an unlisted one is refused', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1', sessions: ['a', 'b', 'c'].map(sid => ({ sid, createdAt: new Date(), expiresAt: inAnHour() })) };
+  for (const sid of ['a', 'b', 'c']) assert.equal((await run(protect, reqFor(sign(id, { sid })))).nexted, true, sid);
+  assert.equal((await run(protect, reqFor(sign(id, { sid: 'd' })))).status, 401);
+});
+test('a logged-out token (no device listed any more) is refused', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1', sessions: [] };
+  assert.equal((await run(protect, reqFor(sign(id, { sid: 'gone' })))).status, 401);
+});
+test('the device list never reaches req.user', async () => {
+  const id = freshId();
+  USER = { _id: id, isActive: true, role: 'teacher', school: 's1', sessions: [{ sid: 'a', createdAt: new Date(), expiresAt: inAnHour() }] };
+  const req = reqFor(sign(id, { sid: 'a' }));
+  await run(protect, req);
+  assert.equal(req.user.sessions, undefined);
+});
+test('the 4th login drops the oldest device; expired ones do not count', () => {
+  const S = require('../utils/sessions');
+  const at = m => new Date(Date.now() - m * 60e3);
+  const user = { sessions: [
+    { sid: 'old', createdAt: at(30), expiresAt: inAnHour() }, { sid: 'mid', createdAt: at(20), expiresAt: inAnHour() },
+    { sid: 'new', createdAt: at(10), expiresAt: inAnHour() }, { sid: 'dead', createdAt: at(50), expiresAt: at(1) } ] };
+  assert.deepEqual(S.live(user).map(x => x.sid).sort(), ['mid', 'new', 'old']);
+  assert.deepEqual(S.withNew(user, { sid: 'fourth', createdAt: new Date(), expiresAt: inAnHour() }).map(x => x.sid), ['mid', 'new', 'fourth']);
+  assert.equal(S.deviceLabel('Mozilla/5.0 (Linux; Android 13) Chrome/120 Mobile Safari/537.36'), 'Chrome on Android');
+});
+
+/* ── one device at a time (accounts that signed in before the 3-device change) ── */
 test('a second login replaces the first: the old device is refused', async () => {
   const id = freshId();
   USER = { _id: id, isActive: true, role: 'teacher', school: 's1', sessionId: 'new-device' };

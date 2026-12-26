@@ -19,15 +19,6 @@ test('login: right password works, wrong one and operator tricks do not', { skip
   assert.equal(op.body.token, undefined);
 });
 
-test('a new login signs the old device out (one device at a time)', { skip }, async () => {
-  const first  = (await W.login(w.A.teacher.email)).body.token;
-  const second = (await W.login(w.A.teacher.email)).body.token;
-  assert.equal((await W.api('GET', '/api/auth/me', { token: second })).status, 200);
-  const old = await W.api('GET', '/api/auth/me', { token: first });
-  assert.equal(old.status, 401);
-  assert.equal(old.body.errorCode, 'SESSION_REPLACED');
-});
-
 test('password reset: link works once, new password works, old one and old sessions stop', { skip }, async () => {
   const { User } = W.models();
   const before = (await W.login(w.A.teacher.email)).body.token;

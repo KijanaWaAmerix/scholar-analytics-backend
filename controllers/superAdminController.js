@@ -15,6 +15,7 @@ const { forgetUser } = require('../middleware/authMiddleware');
    DASHBOARD STATS
 ══════════════════════════════════════════════════════════ */
 /* A value no token can carry: signs every existing session out. */
+const S = require('../utils/sessions');
 const revokedMarker = () => 'revoked-' + require('crypto').randomBytes(8).toString('hex');
 
 exports.getDashboard = async (req, res, next) => {
@@ -577,13 +578,17 @@ exports.autoLockExpired = async (req, res, next) => {
 exports.getSchoolAccounts = async (req, res, next) => {
   try {
     const users = await User.find({ school: req.params.id, role: { $ne: 'superadmin' } })
-      .select('fullName email phone role isActive isAccountSetup lastLogin createdAt sessionId')
+      .select('fullName email phone role isActive isAccountSetup lastLogin createdAt sessionId +sessions passwordChangedAt')
       .sort({ role: 1, fullName: 1 })
       .lean();
 
     res.status(200).json({
       success : true,
-      accounts: users.map(({ sessionId, ...u }) => ({ ...u, signedIn: !!sessionId && !String(sessionId).startsWith('revoked-') })),
+      accounts: users.map(({ sessionId, sessions, passwordChangedAt, ...u }) => {
+        const devices = S.live({ sessions, passwordChangedAt }).map(d => ({ device: d.device, ip: d.ip, since: d.createdAt }));
+        const legacy  = !!sessionId && !String(sessionId).startsWith('revoked-') && !devices.length;
+        return { ...u, deviceCount: devices.length || (legacy ? 1 : 0), maxDevices: S.MAX_DEVICES, devices, signedIn: devices.length > 0 || legacy };
+      }),
     });
   } catch (error) {
     next(error);
@@ -602,6 +607,7 @@ exports.resetUserPassword = async (req, res, next) => {
     user.password        = newPassword;      /* hashed on save; also ends the account's older logins */
     user.isAccountSetup  = true;
     user.sessionId       = revokedMarker();
+    user.sessions        = [];
     await user.save();
     require('../middleware/authMiddleware').forgetUser(user._id);
 
@@ -671,6 +677,7 @@ exports.updateMyCredentials = async (req, res, next) => {
       me.password = newPassword;
     }
     me.sessionId = revokedMarker();
+    me.sessions  = [];
     await me.save();
     forgetUser(me._id);
     res.status(200).json({ success:true, message:'Updated. Please log in again.', email: me.email });
@@ -751,6 +758,7 @@ exports.signOutUser = async (req, res, next) => {
     const user = await User.findOne({ _id: req.params.id, role: { $ne: 'superadmin' } });
     if (!user) return res.status(404).json({ success:false, message:'User not found.' });
     user.sessionId = revokedMarker();
+    user.sessions  = [];
     await user.save({ validateBeforeSave: false });
     forgetUser(user._id);
     res.status(200).json({ success:true, message:'User signed out.' });

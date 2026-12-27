@@ -202,7 +202,7 @@ const previewScheme = async (req, res, next) => {
     const {
       designKey, startSubStrand, endSubStrand,
       termStart, termEnd, halfTermStart, halfTermEnd,
-      holidays, lessonsPerDay, startLesson, endLesson, skipSubStrands,
+      holidays, lessonsPerDay, startLesson, endLesson, skipSubStrands, extraPerWeek, squeeze,
     } = req.body;
 
     const fail = (message) => res.status(400).json({ success: false, message });
@@ -238,6 +238,11 @@ const previewScheme = async (req, res, next) => {
       holidayList = holidays;
     }
 
+    if (extraPerWeek !== undefined && extraPerWeek !== null && extraPerWeek !== '' &&
+        !(Number.isInteger(Number(extraPerWeek)) && Number(extraPerWeek) >= 0 && Number(extraPerWeek) <= 15)) {
+      return fail('Extra lessons per week must be a whole number from 0 to 15.');
+    }
+
     let perDay;
     if (lessonsPerDay !== undefined) {
       const ok =
@@ -258,6 +263,8 @@ const previewScheme = async (req, res, next) => {
         skipSubStrands: skipSubStrands || [],
         termStart, termEnd, halfTermStart, halfTermEnd,
         holidays: holidayList,
+        extraPerWeek: Number(extraPerWeek) || 0,
+        squeeze: squeeze === true,
         ...(perDay ? { lessonsPerDay: perDay } : {}),
       });
     } catch (err) {

@@ -14,6 +14,7 @@ const {
   createClass,
   updateClass,
   deleteClass,
+  setClassStaff,
 } = require('../controllers/classController');
 
 const { protect, checkSchool }   = require('../middleware/authMiddleware');
@@ -29,6 +30,8 @@ router.get('/mine', myClasses);
 router.route('/')
   .get(getAllClasses)
   .post(authorize('admin', 'superadmin'), createClass);
+
+router.put('/:id/staff', authorize('admin', 'superadmin'), setClassStaff);
 
 /* GET    /api/classes/:id */
 /* PUT    /api/classes/:id */

@@ -293,7 +293,49 @@ const myClasses = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+/* ══════════════════════════════════════════════════════════
+   @route   PUT /api/classes/:id/staff
+   @desc    Report settings page: who is the class teacher and who teaches this class.
+            body: { classTeacher?: userId | null, teachers?: [userId] }
+            The class teacher also teaches the class. Only teachers of this school can be chosen.
+   @access  Admin
+══════════════════════════════════════════════════════════ */
+const setClassStaff = async (req, res, next) => {
+  try {
+    const User = require('../models/User');
+    const isId = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
+    const cls = await Class.findOne({ _id: req.params.id, school: req.user.school });
+    if (!cls) return res.status(404).json({ success: false, message: 'Class not found.' });
+
+    const { classTeacher, teachers } = req.body || {};
+    if (classTeacher !== undefined && classTeacher !== null && !isId(classTeacher)) {
+      return res.status(400).json({ success: false, message: 'Choose a teacher from the list.' });
+    }
+    if (teachers !== undefined && (!Array.isArray(teachers) || teachers.length > 60 || !teachers.every(isId))) {
+      return res.status(400).json({ success: false, message: 'The teachers of the class must be a list of teachers.' });
+    }
+
+    const wanted = new Set([...(teachers || cls.teachers.map(String)), ...(classTeacher ? [classTeacher] : [])].map(String));
+    const found = await User.find({ _id: { $in: [...wanted] }, school: req.user.school, role: 'teacher' }).select('_id fullName').lean();
+    if (found.length !== wanted.size) {
+      return res.status(400).json({ success: false, message: 'Some of the chosen people are not teachers of this school.' });
+    }
+
+    if (teachers !== undefined || classTeacher) cls.teachers = found.map((u) => u._id);
+    if (classTeacher !== undefined) {
+      cls.classTeacher = classTeacher || null;
+      if (classTeacher) cls.classTeacherName = found.find((u) => String(u._id) === String(classTeacher)).fullName;
+    }
+    await cls.save();
+
+    res.status(200).json({ success: true, message: 'Saved.', classTeacher: cls.classTeacher, teachers: cls.teachers, classTeacherName: cls.classTeacherName });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
+  setClassStaff,
   myClasses,
   getAllClasses,
   getClass,

@@ -27,16 +27,25 @@ const segmentsOf = (text) => {
   return text.length <= one ? 1 : Math.ceil(text.length / multi);
 };
 
-const level = (avg) => getGrade(Math.round(avg))?.grade || '';
+/* Grades 7-9 use the KJSEA 8 levels (EE1..BE2). Grades 1-6 use the 4 primary levels, same ranges as the primary report card. */
+const PRIMARY_LEVELS = [[75, 'EE'], [41, 'ME'], [21, 'AE'], [0, 'BE']];
+const levelFor = (grade) => (avg) => {
+  const v = Math.round(avg);
+  if (Number(grade) >= 1 && Number(grade) <= 6) return (PRIMARY_LEVELS.find(([min]) => v >= min) || [0, ''])[1];
+  return getGrade(v)?.grade || '';
+};
+const level = levelFor(7);
 
 const pct = (n) => (Math.round(n * 10) / 10).toString().replace(/\.0$/, '');
 /* Short names that fit an SMS, in the order of the report card */
-const SUBJECT_ORDER = ['english', 'mathematics', 'kiswahili', 'integrated science', 'social studies', 'christian religious education', 'creative arts', 'agriculture', 'pre technical', 'pre-technical'];
+const SUBJECT_ORDER = ['english', 'mathematics', 'kiswahili', 'environmental', 'science and tech', 'integrated science', 'social studies', 'christian religious education', 'creative arts', 'agriculture', 'pre technical', 'pre-technical'];
 const SHORT = [
-  [/^english/i, 'ENG'], [/^math/i, 'MATH'], [/^kiswahili/i, 'KISW'], [/integrated science/i, 'INT SCI'], [/^science/i, 'SCI'],
+  [/^english/i, 'ENG'], [/^math/i, 'MATH'], [/^kiswahili/i, 'KISW'], [/integrated science/i, 'INT SCI'], [/^science(?! and tech| & tech)/i, 'SCI'],
   [/social stud/i, 'SOC STUD'], [/christian/i, 'CRE'], [/islamic/i, 'IRE'], [/hindu/i, 'HRE'], [/creative arts/i, 'CAS'],
   [/agricultur/i, 'AGRIC'], [/pre[\s-]*technical/i, 'PRE-TECH'], [/business/i, 'BUS STUD'], [/sign language/i, 'KSL'],
-  [/^french|^german|^arabic|^mandarin/i, null],
+  [/environmental/i, 'ENV'], [/science and tech|science & tech/i, 'SCI TECH'], [/physical and health|physical & health/i, 'PHE'],
+  [/indigenous/i, 'IND LANG'], [/religious/i, 'RE'], [/home science/i, 'HOME SCI'], [/literacy/i, 'LIT'], [/mathematical activ/i, 'MATH'],
+  [/language activ/i, 'LANG'], [/^french|^german|^arabic|^mandarin/i, null],
 ];
 const shortName = (name) => {
   const n = String(name || '').trim();
@@ -51,8 +60,8 @@ const wording = {
   /* every subject, one per line (the full report stays at school) */
   results_full: (c) => [
     `${c.learner}, ${c.className}, ${c.examName} ${c.year}`,
-    ...c.subjects.map(x => `${x.short} ${x.absent ? 'ABSENT' : x.score + '% ' + level(x.score)}`),
-    `Total ${c.total}/${c.subjects.filter(x => !x.absent).length * 100}. Mean ${pct(c.avg)}% ${level(c.avg)}.` + (c.showPosition && c.position ? ` Position ${c.position}/${c.outOf}.` : ''),
+    ...c.subjects.map(x => `${x.short} ${x.absent ? 'ABSENT' : x.score + '% ' + c.level(x.score)}`),
+    `Total ${c.total}/${c.subjects.filter(x => !x.absent).length * 100}. Mean ${pct(c.avg)}% ${c.level(c.avg)}.` + (c.showPosition && c.position ? ` Position ${c.position}/${c.outOf}.` : ''),
     'Full report at school.',
     `- ${c.school}`,
   ].join('\n'),
@@ -172,6 +181,7 @@ const plan = async (req) => {
     const c = { learner: clean(s.fullName, 40), school: schoolName, exam: examLabel, avg, className: s.class?.name || '', showPosition,
       groups: groupDefs.map((g, gi) => ({ name: clean(g[0].name, 20), avg: avgs[gi] })), ...(pos[String(s._id)] || {}) };
     if (kind === 'results_full') {
+      c.level = levelFor(s.class?.grade);
       c.subjects = subjOf[String(s._id)] || [];
       c.total = c.subjects.reduce((a, x) => a + (x.absent ? 0 : x.score), 0);
       c.avg = c.subjects.some(x => !x.absent) ? c.total / c.subjects.filter(x => !x.absent).length : avg;

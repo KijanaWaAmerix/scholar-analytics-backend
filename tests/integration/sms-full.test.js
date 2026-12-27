@@ -61,3 +61,22 @@ test('a teacher cannot send it', { skip }, async () => {
   const r = await W.api('POST', '/api/sms/preview', { token: w.A.teacherToken, body: { kind: 'results_full', examIds: [String(w.A.exam._id)] } });
   assert.equal(r.status, 403);
 });
+
+test('Grades 1-6 use the four primary levels (EE/ME/AE/BE), not EE1..BE2', { skip }, async () => {
+  const { Class, Student, Subject, Exam, Mark } = W.models();
+  const cls = await Class.create({ name: 'Grade 4 East', grade: 4, school: w.A.school._id, academicYear: '2026' });
+  const sub = await Subject.create({ name: 'Mathematics', code: 'MAT4', class: cls._id, school: w.A.school._id });
+  const sci = await Subject.create({ name: 'Science and Technology', code: 'SCT4', class: cls._id, school: w.A.school._id });
+  const ex  = await Exam.create({ name: 'End Term', term: 3, academicYear: '2026', class: cls._id, school: w.A.school._id });
+  const st  = await Student.create({ fullName: 'Brian Otieno', class: cls._id, school: w.A.school._id, gender: 'male', parentPhone: '0711 222 333' });
+  const base = { exam: ex._id, class: cls._id, school: w.A.school._id, student: st._id };
+  await Mark.create({ ...base, subject: sub._id, score: 82, grade: 'EE2', points: 7 });
+  await Mark.create({ ...base, subject: sci._id, score: 47, grade: 'ME2', points: 5 });
+  const r = await W.api('POST', '/api/sms/preview', { token: t, body: { kind: 'results_full', examIds: [String(ex._id)] } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const lines = r.body.sample.split('\n');
+  assert.equal(lines[0], 'Brian Otieno, Grade 4 East, End Term 2026');
+  assert.ok(lines.includes('MATH 82% EE'), r.body.sample);
+  assert.ok(lines.includes('SCI TECH 47% ME'), r.body.sample);
+  assert.equal(lines[3], 'Total 129/200. Mean 64.5% ME.');
+});

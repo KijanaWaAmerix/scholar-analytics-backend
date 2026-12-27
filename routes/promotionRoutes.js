@@ -15,5 +15,8 @@ router.post('/apply',         ctrl.apply);
 router.get ('/batches',       ctrl.batches);
 router.post('/undo/:id',      ctrl.undo);
 router.get ('/completed',     ctrl.completed);
+router.get ('/leavers/summary', ctrl.leaversSummary);
+router.get ('/leavers/export',  ctrl.leaversExport);
+router.post('/leavers/delete',  ctrl.leaversDelete);
 
 module.exports = router;

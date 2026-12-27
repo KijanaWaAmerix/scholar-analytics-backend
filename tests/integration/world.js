@@ -78,4 +78,10 @@ async function teardown() {
   await mongoose.disconnect();
 }
 
-module.exports = { enabled, setup, teardown, api, login, models, PASS };
+/* a plain-text answer (csv downloads) */
+async function text(path, token) {
+  const res = await fetch(base + path, { headers: { Authorization: 'Bearer ' + token } });
+  return { status: res.status, text: await res.text() };
+}
+
+module.exports = { enabled, setup, teardown, api, text, login, models, PASS };

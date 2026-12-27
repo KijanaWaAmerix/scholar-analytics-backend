@@ -10,6 +10,8 @@ const Exam    = require('../models/Exam');
 const Mark    = require('../models/Mark');
 const User    = require('../models/User');
 const PromotionBatch = require('../models/PromotionBatch');
+const ReportCard = require('../models/ReportCard');
+const AuditLog = require('../models/AuditLog');
 
 const isId = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
 const YEAR = /^20\d\d$/;
@@ -185,6 +187,11 @@ exports.undo = async (req, res, next) => {
       return res.status(409).json({ success: false, message: 'Exams or marks were already created in the new classes, so this can no longer be undone.' });
     }
 
+    if (b.items.length) {
+      const still = await Student.countDocuments({ school, _id: { $in: b.items.map(i => i.student) } });
+      if (still < b.items.length) return res.status(409).json({ success: false, message: 'Some learners of this promotion were deleted afterwards (completed learners), so it can no longer be undone.' });
+    }
+
     const ops = b.items.map(i => ({ updateOne: {
       filter: i.toClass ? { _id: i.student, school, class: i.toClass } : { _id: i.student, school, class: i.fromClass, isActive: false },
       update: { $set: { class: i.fromClass, isActive: true, exitReason: null, completedYear: null }, $pop: { classHistory: 1 } },
@@ -214,5 +221,108 @@ exports.completed = async (req, res, next) => {
       _id: s._id, fullName: s.fullName, admissionNo: s.admissionNo || '', assessmentNo: s.assessmentNo || '', upiNumber: s.upiNumber || '',
       gender: s.gender || '', year: s.completedYear, lastClass: s.classHistory?.length ? s.classHistory[s.classHistory.length - 1].className : '',
     })) });
+  } catch (e) { next(e); }
+};
+
+
+/* ═══════════════════════════════════════════════════════════
+   Delete the learners who completed (e.g. Grade 9 leavers of a year) and everything about them.
+   Order for the administrator: see the numbers, DOWNLOAD the file, confirm a backup, type the phrase.
+   What goes: the learners, their marks and report cards; and each class they were in, with its exams
+   and subjects, but only when no other learner is left in that class.
+═══════════════════════════════════════════════════════════ */
+const leaversOf = async (school, year) => {
+  const students = await Student.find({ school, exitReason: 'completed', completedYear: year }).select('fullName admissionNo assessmentNo upiNumber gender class').lean();
+  const ids = students.map(s => s._id);
+  const classIds = [...new Set(students.map(s => String(s.class)).filter(Boolean))];
+  /* a class can be removed only when every learner still in it is one of the leavers being deleted */
+  const stay = classIds.length ? await Student.aggregate([{ $match: { school, class: { $in: classIds.map(id => new (require('mongoose').Types.ObjectId)(id)) }, _id: { $nin: ids } } }, { $group: { _id: '$class' } }]) : [];
+  const keep = new Set(stay.map(x => String(x._id)));
+  const removable = classIds.filter(id => !keep.has(id));
+  return { students, ids, classIds, removable };
+};
+const yearOf = (v) => { const y = String(v || ''); return YEAR.test(y) ? y : null; };
+
+exports.leaversSummary = async (req, res, next) => {
+  try {
+    const school = req.user.school, year = yearOf(req.query.year);
+    if (!year) return res.status(400).json({ success: false, message: 'Enter the year, e.g. 2026.' });
+    const L = await leaversOf(school, year);
+    const [marks, cards, exams, subjects, classes] = await Promise.all([
+      Mark.countDocuments({ school, student: { $in: L.ids } }),
+      ReportCard.countDocuments({ school, student: { $in: L.ids } }),
+      Exam.countDocuments({ school, class: { $in: L.removable } }),
+      Subject.countDocuments({ school, class: { $in: L.removable } }),
+      Class.find({ school, _id: { $in: L.removable } }).select('name').lean(),
+    ]);
+    res.status(200).json({ success: true, year, learners: L.ids.length, marks, reportCards: cards, exams, subjects, classes: classes.map(c => c.name) });
+  } catch (e) { next(e); }
+};
+
+const csvCell = (v) => {
+  let t = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;      /* a spreadsheet must never run a typed value as a formula */
+  return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+};
+
+/* One row per learner per mark: the whole record in a file the school keeps */
+exports.leaversExport = async (req, res, next) => {
+  try {
+    const school = req.user.school, year = yearOf(req.query.year);
+    if (!year) return res.status(400).json({ success: false, message: 'Enter the year, e.g. 2026.' });
+    const L = await leaversOf(school, year);
+    const marks = await Mark.find({ school, student: { $in: L.ids } }).select('student exam subject score absent grade').lean();
+    const [exams, subjects, classes] = await Promise.all([
+      Exam.find({ school, _id: { $in: [...new Set(marks.map(m => String(m.exam)))] } }).select('name term academicYear').lean(),
+      Subject.find({ school, _id: { $in: [...new Set(marks.map(m => String(m.subject)))] } }).select('name').lean(),
+      Class.find({ school, _id: { $in: L.classIds } }).select('name').lean(),
+    ]);
+    const E = Object.fromEntries(exams.map(x => [String(x._id), x])), S = Object.fromEntries(subjects.map(x => [String(x._id), x.name])), C = Object.fromEntries(classes.map(x => [String(x._id), x.name]));
+    const byStu = {}; marks.forEach(m => { (byStu[String(m.student)] = byStu[String(m.student)] || []).push(m); });
+    const head = ['Learner', 'Admission No', 'Assessment No', 'UPI', 'Gender', 'Class', 'Exam year', 'Term', 'Exam', 'Subject', 'Score', 'Grade'];
+    const lines = [head.join(',')];
+    L.students.slice().sort((a, b) => String(a.fullName).localeCompare(String(b.fullName))).forEach(st => {
+      const base = [st.fullName, st.admissionNo, st.assessmentNo, st.upiNumber, st.gender, C[String(st.class)] || ''];
+      const ms = byStu[String(st._id)] || [];
+      if (!ms.length) lines.push([...base, '', '', '', '', '', ''].map(csvCell).join(','));
+      ms.forEach(m => { const e = E[String(m.exam)] || {}; lines.push([...base, e.academicYear, e.term, e.name, S[String(m.subject)] || '', m.absent ? 'ABSENT' : m.score, m.grade].map(csvCell).join(',')); });
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="learners-completed-${year}.csv"`);
+    res.status(200).send('\ufeff' + lines.join('\r\n'));
+  } catch (e) { next(e); }
+};
+
+exports.leaversDelete = async (req, res, next) => {
+  try {
+    const school = req.user.school, year = yearOf(req.body?.year);
+    if (!year) return res.status(400).json({ success: false, message: 'Enter the year, e.g. 2026.' });
+    if (req.body.downloaded !== true) return res.status(400).json({ success: false, message: 'Download the file first and confirm that you have it.' });
+    if (req.body.backupConfirmed !== true) return res.status(400).json({ success: false, message: 'Confirm that a backup has been taken first.' });
+    if (String(req.body.confirmText || '').trim().toUpperCase() !== `DELETE ${year}`) return res.status(400).json({ success: false, message: `Type DELETE ${year} to confirm.` });
+    if (await PromotionBatch.findOne({ school, status: 'running', createdAt: { $gte: new Date(Date.now() - 10 * 60 * 1000) } })) {
+      return res.status(409).json({ success: false, message: 'A promotion is running. Try again in a few minutes.' });
+    }
+    const L = await leaversOf(school, year);
+    if (!L.ids.length) return res.status(404).json({ success: false, message: `No learners completed in ${year}.` });
+
+    const marks   = await Mark.deleteMany({ school, student: { $in: L.ids } });
+    const cards   = await ReportCard.deleteMany({ school, student: { $in: L.ids } });
+    const learners = await Student.deleteMany({ school, _id: { $in: L.ids }, exitReason: 'completed', completedYear: year });
+    let exams = 0, subjects = 0, classes = 0;
+    for (const cid of L.removable) {
+      if (await Student.exists({ school, class: cid })) continue;           /* someone arrived meanwhile: keep the class */
+      const ex = await Exam.find({ school, class: cid }).select('_id').lean();
+      const free = [];
+      for (const e of ex) if (!(await Mark.exists({ school, exam: e._id }))) free.push(e._id);
+      exams += (await Exam.deleteMany({ school, _id: { $in: free } })).deletedCount;
+      if (free.length === ex.length) {
+        subjects += (await Subject.deleteMany({ school, class: cid })).deletedCount;
+        classes += (await Class.deleteOne({ _id: cid, school })).deletedCount;
+      }
+    }
+    const result = { learners: learners.deletedCount, marks: marks.deletedCount, reportCards: cards.deletedCount, exams, subjects, classes };
+    AuditLog.create({ kind: 'action', actor: req.user._id, actorEmail: req.user.email, action: 'DELETE /promotion/leavers', detail: { school: String(school), year, ...result }, ip: req.ip, status: 200 }).catch(() => {});
+    res.status(200).json({ success: true, ...result });
   } catch (e) { next(e); }
 };

@@ -30,7 +30,32 @@ const segmentsOf = (text) => {
 const level = (avg) => getGrade(Math.round(avg))?.grade || '';
 
 const pct = (n) => (Math.round(n * 10) / 10).toString().replace(/\.0$/, '');
+/* Short names that fit an SMS, in the order of the report card */
+const SUBJECT_ORDER = ['english', 'mathematics', 'kiswahili', 'integrated science', 'social studies', 'christian religious education', 'creative arts', 'agriculture', 'pre technical', 'pre-technical'];
+const SHORT = [
+  [/^english/i, 'ENG'], [/^math/i, 'MATH'], [/^kiswahili/i, 'KISW'], [/integrated science/i, 'INT SCI'], [/^science/i, 'SCI'],
+  [/social stud/i, 'SOC STUD'], [/christian/i, 'CRE'], [/islamic/i, 'IRE'], [/hindu/i, 'HRE'], [/creative arts/i, 'CAS'],
+  [/agricultur/i, 'AGRIC'], [/pre[\s-]*technical/i, 'PRE-TECH'], [/business/i, 'BUS STUD'], [/sign language/i, 'KSL'],
+  [/^french|^german|^arabic|^mandarin/i, null],
+];
+const shortName = (name) => {
+  const n = String(name || '').trim();
+  for (const [re, abbr] of SHORT) if (re.test(n)) return abbr || n.slice(0, 6).toUpperCase();
+  const words = n.split(/\s+/).filter(Boolean);
+  if (n.length <= 8) return n.toUpperCase();
+  return words.length > 1 ? words.map(w => w[0]).join('').toUpperCase().slice(0, 5) : n.slice(0, 6).toUpperCase();
+};
+const orderKey = (name) => { const i = SUBJECT_ORDER.findIndex(x => String(name).toLowerCase().startsWith(x)); return i < 0 ? 99 : i; };
+
 const wording = {
+  /* every subject, one per line (the full report stays at school) */
+  results_full: (c) => [
+    `${c.learner}, ${c.className}, ${c.examName} ${c.year}`,
+    ...c.subjects.map(x => `${x.short} ${x.absent ? 'ABSENT' : x.score + '% ' + level(x.score)}`),
+    `Total ${c.total}/${c.subjects.filter(x => !x.absent).length * 100}. Mean ${pct(c.avg)}% ${level(c.avg)}.` + (c.showPosition && c.position ? ` Position ${c.position}/${c.outOf}.` : ''),
+    'Full report at school.',
+    `- ${c.school}`,
+  ].join('\n'),
   /* one exam: "Grace Wanjiru: End Term mean ME1 (68%), position 5/42. Full report at school. - School" */
   results: (c) => c.groups.length === 2
     ? `${c.learner} - ${c.groups[0].name}: ${c.groups[0].avg === null ? 'absent' : level(c.groups[0].avg) + ' ' + pct(c.groups[0].avg) + '%'}; ` +
@@ -50,7 +75,7 @@ const scopeOf = (req) => req.body.classId || (Array.isArray(req.body.grades) ? '
 const plan = async (req) => {
   const school = req.user.school;
   const kind = String(req.body.kind || '');
-  if (!['results', 'report_ready', 'at_risk', 'custom'].includes(kind)) return { error: 'Choose what to send.' };
+  if (!['results', 'results_full', 'report_ready', 'at_risk', 'custom'].includes(kind)) return { error: 'Choose what to send.' };
   if (req.body.classId && !isId(req.body.classId)) return { error: 'Invalid class.' };
   /* grades 1–12 chosen by the administrator (e.g. all of Grade 1 to Grade 9): every class of those grades */
   let gradeClassIds = null;
@@ -103,7 +128,7 @@ const plan = async (req) => {
   const gOf = {};
   groupDefs.forEach((g, gi) => g.forEach(e => { gOf[String(e._id)] = gi; }));
   const stats = {};
-  if (kind === 'results' || kind === 'at_risk') {
+  if (kind === 'results' || kind === 'at_risk' || kind === 'results_full') {
     const marks = await Mark.find({ school, exam: { $in: exams.map(e => e._id) }, absent: false, score: { $ne: null } })
       .select('student exam score').lean();
     marks.forEach(m => {
@@ -112,6 +137,18 @@ const plan = async (req) => {
       stats[k] = stats[k] || groupDefs.map(() => []);
       stats[k][gi].push(m.score);
     });
+  }
+  /* results_full: each learner's subjects (name, score), absent ones shown as ABSENT */
+  const subjOf = {};
+  if (kind === 'results_full') {
+    const sm = await Mark.find({ school, exam: { $in: exams.map(e => e._id) }, $or: [{ absent: true }, { score: { $ne: null } }] })
+      .select('student subject score absent').populate('subject', 'name').lean();
+    sm.forEach(m => {
+      if (!m.subject?.name) return;
+      const k = String(m.student);
+      (subjOf[k] = subjOf[k] || []).push({ name: m.subject.name, short: shortName(m.subject.name), absent: !!m.absent, score: m.absent ? null : Math.round(m.score) });
+    });
+    Object.values(subjOf).forEach(l => l.sort((a, b) => orderKey(a.name) - orderKey(b.name) || a.name.localeCompare(b.name)));
   }
   const mean = (a) => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length * 10) / 10 : null;
   const avgsOf = (id) => stats[id] ? stats[id].map(mean) : groupDefs.map(() => null);
@@ -127,12 +164,19 @@ const plan = async (req) => {
     const avgs = avgsOf(String(s._id));
     const avg = avgs[last];
     const hasAny = avgs.some(a => a !== null);
-    if (kind === 'results' && !hasAny) { noResult.push(s.fullName); continue; }
+    if ((kind === 'results' || kind === 'results_full') && !hasAny) { noResult.push(s.fullName); continue; }
+    if (kind === 'results_full' && !(subjOf[String(s._id)] || []).some(x => !x.absent)) { noResult.push(s.fullName); continue; }
     if (kind === 'at_risk') { if (avg === null) { noResult.push(s.fullName); continue; } if (avg >= PASS_MARK) { skippedPass.push(s.fullName); continue; } }
     const phone = firstKenyanMobile(s.parentPhone);
     if (!phone) { noPhone.push({ name: s.fullName, raw: s.parentPhone || '' }); continue; }
     const c = { learner: clean(s.fullName, 40), school: schoolName, exam: examLabel, avg, className: s.class?.name || '', showPosition,
       groups: groupDefs.map((g, gi) => ({ name: clean(g[0].name, 20), avg: avgs[gi] })), ...(pos[String(s._id)] || {}) };
+    if (kind === 'results_full') {
+      c.subjects = subjOf[String(s._id)] || [];
+      c.total = c.subjects.reduce((a, x) => a + (x.absent ? 0 : x.score), 0);
+      c.avg = c.subjects.some(x => !x.absent) ? c.total / c.subjects.filter(x => !x.absent).length : avg;
+      c.examName = clean(groupDefs[0][0].name, 24); c.year = groupDefs[0][0].academicYear;
+    }
     const message = kind === 'custom' ? fillCustom(customText, c) : wording[kind](c);
     /* one parent with two children gets both messages (they differ); an identical message to the same number is sent once */
     const key = phone + '|' + message;

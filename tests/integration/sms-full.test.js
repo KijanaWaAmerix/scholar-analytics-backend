@@ -80,3 +80,25 @@ test('Grades 1-6 use the four primary levels (EE/ME/AE/BE), not EE1..BE2', { ski
   assert.ok(lines.includes('SCI TECH 47% ME'), r.body.sample);
   assert.equal(lines[3], 'Total 129/200. Mean 64.5% ME.');
 });
+
+test('sending is blocked until Ping has an approved Sender ID (PING_SENDER_ID)', { skip }, async () => {
+  const saved = { d: process.env.SMS_DRY_RUN, k: process.env.PING_API_KEY, s: process.env.PING_SENDER_ID };
+  try {
+    process.env.SMS_DRY_RUN = ''; process.env.PING_API_KEY = 'test-key'; delete process.env.PING_SENDER_ID;
+    const st = await W.api('GET', '/api/sms/status', { token: t });
+    assert.equal(st.status, 200);
+    assert.equal(st.body.ready, false);
+    assert.match(st.body.reason, /Sender ID/);
+    const body = { kind: 'results_full', examIds: [String(w.A.exam._id)], classId: String(w.A.cls._id), confirm: true };
+    const r = await W.api('POST', '/api/sms/send', { token: t, body });
+    assert.equal(r.status, 409);
+    assert.match(r.body.message, /Sender ID/);
+    assert.equal((await W.api('GET', '/api/sms/status', { token: w.A.teacherToken })).status, 403);
+    process.env.PING_SENDER_ID = 'MYSCHOOL';
+    assert.equal((await W.api('GET', '/api/sms/status', { token: t })).body.ready, true);
+  } finally {
+    for (const [k, v] of [['SMS_DRY_RUN', saved.d], ['PING_API_KEY', saved.k], ['PING_SENDER_ID', saved.s]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
+});

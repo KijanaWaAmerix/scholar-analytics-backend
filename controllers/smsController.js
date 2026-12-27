@@ -228,13 +228,24 @@ exports.preview = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
+/* Can this server send an SMS right now? Ping Africa will not send without an approved Sender ID, which we hold in PING_SENDER_ID. */
+const smsReady = () => {
+  if (process.env.SMS_DRY_RUN === '1') return { ready: true };
+  if (process.env.PING_API_KEY) {
+    return process.env.PING_SENDER_ID ? { ready: true }
+      : { ready: false, reason: 'Sending is paused: the school has no approved Sender ID yet. It will switch on once the Sender ID is approved and added.' };
+  }
+  if (process.env.AT_API_KEY) return { ready: true };
+  return { ready: false, reason: 'SMS is not set up yet.' };
+};
+exports.status = (req, res) => res.status(200).json({ success: true, ...smsReady() });
+
 /* ── SEND: confirmed; works in the background, progress is read from the log ── */
 exports.send = async (req, res, next) => {
   try {
     if (req.body.confirm !== true) return res.status(400).json({ success: false, message: 'Confirm the preview first.' });
-    if (!process.env.PING_API_KEY && !process.env.AT_API_KEY && process.env.SMS_DRY_RUN !== '1') {
-      return res.status(503).json({ success: false, message: 'SMS is not set up on the server yet (missing PING_API_KEY).' });
-    }
+    const st = smsReady();
+    if (!st.ready) return res.status(409).json({ success: false, ready: false, message: st.reason });
     const p = await plan(req);
     if (p.error) return res.status(400).json({ success: false, message: p.error });
     if (!p.out.length) return res.status(400).json({ success: false, message: 'No parent with a valid phone number to send to.' });

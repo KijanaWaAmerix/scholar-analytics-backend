@@ -108,6 +108,19 @@ const studentSchema = new mongoose.Schema(
       default: false,
     },
 
+    /* Classes this learner has been in (set by "Promote learners"; the newest entry is last) */
+    classHistory: [{
+      class       : { type: mongoose.Schema.Types.ObjectId, ref: 'Class' },
+      className   : String,
+      academicYear: String,
+      movedAt     : Date,
+      reason      : String,            /* promoted | repeat | completed | left */
+      _id         : false,
+    }],
+    /* Set when a learner leaves the active lists at year end */
+    exitReason   : { type: String, enum: ['completed', 'left', null], default: null },
+    completedYear: { type: String, default: null },
+
     isActive: {
       type: Boolean,
       default: true,

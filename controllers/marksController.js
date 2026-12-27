@@ -18,6 +18,9 @@ exports.getMarkSheet = async (req, res, next) => {
   try {
     const { classId, examId, subjectId } = req.query;
     const school = req.user.school;
+    if (!(await require('../utils/classAccess').canTeachClass(req.user, classId))) {
+      return res.status(403).json({ success: false, message: 'You do not teach this class. Ask your administrator to tick it for you.' });
+    }
 
     if (!classId || !examId || !subjectId) {
       return res.status(400).json({
@@ -88,6 +91,9 @@ exports.bulkSaveMarks = async (req, res, next) => {
   try {
     const { examId, subjectId, classId, marks } = req.body;
     const school = req.user.school;
+    if (!(await require('../utils/classAccess').canTeachClass(req.user, classId))) {
+      return res.status(403).json({ success: false, message: 'You do not teach this class. Ask your administrator to tick it for you.' });
+    }
 
     if (!examId || !subjectId || !classId || !marks?.length) {
       return res.status(400).json({
@@ -109,7 +115,7 @@ exports.bulkSaveMarks = async (req, res, next) => {
       });
     }
 
-    const results = { saved:0, updated:0, errors:[] };
+    const results = { saved:0, updated:0, unchanged:0, conflicts:[], errors:[] };
 
     /* The subject, class and every learner must belong to THIS school (and the learners to this class) */
     const ids = [examId, subjectId, classId].concat((Array.isArray(marks) ? marks : []).map(m => m && m.studentId));
@@ -153,6 +159,20 @@ exports.bulkSaveMarks = async (req, res, next) => {
         });
 
         if (existing) {
+          /* Offline entry: the phone says WHEN the teacher typed the mark (editedAt, ms).
+             Re-sending the same value is a no-op (safe retries); a newer change made on the server
+             meanwhile is reported back instead of being overwritten, unless the teacher chose "keep mine". */
+          const same = existing.absent === absent && (absent || existing.score === score);
+          if (same) { results.unchanged++; continue; }
+          const editedAt = Number(m.editedAt);
+          if (editedAt > 0 && !m.force && existing.updatedAt && existing.updatedAt.getTime() > editedAt) {
+            results.conflicts.push({
+              student: m.studentId,
+              serverScore: existing.score, serverAbsent: existing.absent,
+              serverUpdatedAt: existing.updatedAt,
+            });
+            continue;
+          }
           existing.score  = score;
           existing.absent = absent;
           existing.grade  = grade?.grade  || null;
@@ -181,7 +201,7 @@ exports.bulkSaveMarks = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      message: `${results.saved} marks saved, ${results.updated} updated.`,
+      message: `${results.saved} marks saved, ${results.updated} updated.` + (results.conflicts.length ? ` ${results.conflicts.length} changed on the server meanwhile.` : ''),
       results,
     });
 
@@ -197,6 +217,9 @@ exports.getClassMarks = async (req, res, next) => {
   try {
     const { classId, examId } = req.query;
     const school = req.user.school;
+    if (!(await require('../utils/classAccess').canTeachClass(req.user, classId))) {
+      return res.status(403).json({ success: false, message: 'You do not teach this class. Ask your administrator to tick it for you.' });
+    }
 
     const marks = await Mark.find({ class:classId, exam:examId, school })
       .populate('student', 'fullName upiNumber assessmentNo gender')

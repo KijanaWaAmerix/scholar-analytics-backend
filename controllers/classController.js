@@ -24,6 +24,14 @@ const getAllClasses = async (req, res, next) => {
     if (req.query.grade)       filter.grade    = Number(req.query.grade);
     if (req.query.academicYear)filter.academicYear = req.query.academicYear;
     if (req.query.active)      filter.isActive = req.query.active === 'true';
+    /* classes of past years are archived (isActive false) by "Promote learners"; they are hidden unless asked for */
+    else if (req.query.archived !== '1') filter.isActive = { $ne: false };
+
+    /* a teacher sees the classes they teach (ticked by the admin) */
+    if (req.user.role === 'teacher') {
+      const mine = await require('../utils/classAccess').teachingClassIds(req.user);
+      filter._id = { $in: mine };
+    }
 
     const classes = await Class.find(filter)
       .populate('classTeacher', 'fullName email')
@@ -274,7 +282,19 @@ const deleteClass = async (req, res, next) => {
   }
 };
 
+/* GET /api/classes/mine — the classes this person manages (admin: all). The website uses it to show or hide buttons. */
+const myClasses = async (req, res, next) => {
+  try {
+    const { isAdmin } = require('../utils/classAccess');
+    const filter = { school: req.user.school };
+    if (!isAdmin(req.user)) filter.classTeacher = req.user._id;
+    const rows = await Class.find(filter).select('name grade stream').sort({ grade: 1, name: 1 }).lean();
+    res.status(200).json({ success: true, admin: isAdmin(req.user), classes: rows });
+  } catch (error) { next(error); }
+};
+
 module.exports = {
+  myClasses,
   getAllClasses,
   getClass,
   createClass,

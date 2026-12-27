@@ -7,6 +7,22 @@ const Student = require('../models/Student');
 const Class   = require('../models/Class');
 
 
+const { isAdmin, myClassIds, canManageClass, deny } = require('../utils/classAccess');
+
+/* parent contact details are private: only administrators and the class teacher of that learner's class see them */
+const PRIVATE = ['parentName', 'parentPhone', 'parentEmail', 'parentPortalPin'];
+const maskFor = async (user, list) => {
+  if (isAdmin(user)) return list;
+  const mine = new Set(await myClassIds(user));
+  return list.map(s => {
+    const cid = String(s.class?._id || s.class || '');
+    if (mine.has(cid)) return s;
+    const o = { ...s };
+    PRIVATE.forEach(k => { delete o[k]; });
+    return o;
+  });
+};
+
 /* ═══════════════════════════════════════════════════════════
    GET ALL STUDENTS
 ═══════════════════════════════════════════════════════════ */
@@ -77,39 +93,33 @@ exports.getStudents = async (req, res, next) => {
     const students =
       await Student.find(filter)
         .populate('class', 'name grade')
-        .sort({ fullName: 1 })
+        .sort(req.query.sort === 'newest' ? { createdAt: -1, _id: -1 } : { fullName: 1 })
         .skip(skip)
         .limit(Number(limit))
         .lean();
 
-    const allStudents =
-      await Student.find({
-        school: req.user.school,
-      });
-
+    /* one grouped count instead of loading every learner of the school on each request */
+    const [agg] = await Student.aggregate([
+      { $match: { school: req.user.school } },
+      { $group: {
+          _id     : null,
+          total   : { $sum: 1 },
+          male    : { $sum: { $cond: [{ $eq: ['$gender', 'male'] }, 1, 0] } },
+          female  : { $sum: { $cond: [{ $eq: ['$gender', 'female'] }, 1, 0] } },
+          active  : { $sum: { $cond: ['$isActive', 1, 0] } },
+      } },
+    ]);
     const stats = {
-      total: allStudents.length,
-
-      male: allStudents.filter(
-        s => s.gender === 'male'
-      ).length,
-
-      female: allStudents.filter(
-        s => s.gender === 'female'
-      ).length,
-
-      active: allStudents.filter(
-        s => s.isActive
-      ).length,
-
-      inactive: allStudents.filter(
-        s => !s.isActive
-      ).length,
+      total   : agg?.total  || 0,
+      male    : agg?.male   || 0,
+      female  : agg?.female || 0,
+      active  : agg?.active || 0,
+      inactive: (agg?.total || 0) - (agg?.active || 0),
     };
 
     res.status(200).json({
       success: true,
-      students,
+      students: await maskFor(req.user, students),
       stats,
 
       pagination: {
@@ -152,7 +162,7 @@ exports.getStudent = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      student,
+      student: (await maskFor(req.user, [student.toObject()]))[0],
     });
 
   } catch (error) {
@@ -177,6 +187,8 @@ exports.createStudent = async (req, res, next) => {
       parentName,
       parentContact,
     } = req.body;
+
+    if (!(await canManageClass(req.user, classId))) return deny(res, 'You can add learners only to a class you are the class teacher of.');
 
     const admissionNo =
       String(req.body.admissionNo || '').trim();
@@ -348,6 +360,12 @@ exports.createStudent = async (req, res, next) => {
 
 exports.updateStudent = async (req, res, next) => {
   try {
+    {
+      const cur = await Student.findOne({ _id: req.params.id, school: req.user.school }).select('class').lean();
+      if (!cur) return res.status(404).json({ success: false, message: 'Student not found.' });
+      if (!(await canManageClass(req.user, cur.class))) return deny(res);
+      if (req.body.classId && !(await canManageClass(req.user, req.body.classId))) return deny(res, 'You can move a learner only into a class you are the class teacher of.');
+    }
 
     const {
       fullName,
@@ -544,6 +562,11 @@ exports.updateStudent = async (req, res, next) => {
 
 exports.deleteStudent = async (req, res, next) => {
   try {
+    {
+      const cur = await Student.findOne({ _id: req.params.id, school: req.user.school }).select('class').lean();
+      if (!cur) return res.status(404).json({ success: false, message: 'Student not found.' });
+      if (!(await canManageClass(req.user, cur.class))) return deny(res);
+    }
 
     const student =
       await Student.findOneAndDelete({

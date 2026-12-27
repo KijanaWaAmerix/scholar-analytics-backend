@@ -22,15 +22,15 @@ router.get('/stats',     ctrl.getStats);
 router.get('/:id',       ctrl.getStudent);
 
 /* POST /api/students         — create student */
-router.post('/',         authorize('admin','superadmin'), ctrl.createStudent);
+router.post('/',         authorize('admin','superadmin','teacher'), ctrl.createStudent);   /* teachers: own class only (checked in the controller) */
 
 /* POST /api/students/bulk-import — bulk import */
 router.post('/bulk-import', authorize('admin','superadmin'), ctrl.bulkImport);
 
 /* PUT  /api/students/:id     — update student */
-router.put('/:id',       authorize('admin','superadmin'), ctrl.updateStudent);
+router.put('/:id',       authorize('admin','superadmin','teacher'), ctrl.updateStudent);
 
 /* DELETE /api/students/:id   — delete student */
-router.delete('/:id',    authorize('admin','superadmin'), ctrl.deleteStudent);
+router.delete('/:id',    authorize('admin','superadmin','teacher'), ctrl.deleteStudent);
 
 module.exports = router;

@@ -8,6 +8,7 @@ const express = require('express');
 const router  = express.Router();
 
 const {
+  myClasses,
   getAllClasses,
   getClass,
   createClass,
@@ -20,6 +21,8 @@ const { authorize } = require('../middleware/roleMiddleware');
 
 /* a locked or suspended school is stopped here for every school route, not only in the website */
 router.use(protect, checkSchool);
+
+router.get('/mine', myClasses);
 
 /* GET  /api/classes */
 /* POST /api/classes */

@@ -18,7 +18,6 @@ router.get ('/phones',   authorize('admin','superadmin','teacher'), ctrl.phonesL
 router.post('/phones',   authorize('admin','superadmin','teacher'), ctrl.phonesSave);
 
 router.use(authorize('admin','superadmin'));
-router.get ('/status',   ctrl.status);
 router.post('/test',     ctrl.sendTest);
 router.post('/preview',  ctrl.preview);
 router.post('/send',     ctrl.send);

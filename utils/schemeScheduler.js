@@ -82,6 +82,7 @@ function buildCalendar(opts) {
     termStart, termEnd, halfTermStart, halfTermEnd,
     holidays = [],
     lessonsPerWeek,
+    extraPerWeek = 0,
   } = opts;
   /* No timetable given: one lesson a day, and a learning area with more than 5 lessons a week (Creative Activities 7,
      Creative Arts 6) gets its extra lessons on the first days of the week, so the week still holds all of them */
@@ -109,6 +110,7 @@ function buildCalendar(opts) {
 
   for (let monday = mondayOf(start); monday <= end; monday = addDays(monday, 7)) {
     const slots = [];
+    const openDays = []; /* days of this week that can hold an extra lesson */
     let weekdaysInTerm = 0;
     let weekdaysOnBreak = 0;
 
@@ -119,6 +121,7 @@ function buildCalendar(opts) {
       const iso = toISO(day);
       if (hasBreak && day >= htStart && day <= htEnd) { weekdaysOnBreak++; continue; }
       if (holidaySet.has(iso)) continue;
+      openDays.push({ iso, dow });
       const count = lessonsPerDay[dow] || 0;
       for (let k = 1; k <= count; k++) {
         slots.push({ date: iso, day: DAY_NAMES[dow], lessonOfDay: k });
@@ -128,6 +131,15 @@ function buildCalendar(opts) {
     /* A learning area with 4 lessons a week gets 4, however many days are set up: the extra slots are dropped */
     if (Number.isInteger(lessonsPerWeek) && lessonsPerWeek > 0 && slots.length > lessonsPerWeek) {
       slots.length = lessonsPerWeek;
+    }
+
+    /* Extra lessons (remedials, evening or weekend classes the school runs): added on top, spread over the open days */
+    if (extraPerWeek > 0 && openDays.length) {
+      for (let k = 0; k < extraPerWeek; k++) {
+        const d = openDays[k % openDays.length];
+        slots.push({ date: d.iso, day: DAY_NAMES[d.dow], lessonOfDay: 0, extra: true });
+      }
+      slots.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     }
 
     /* The week runs Monday to Friday, cut to the term (a term may start or end mid-week) */
@@ -151,6 +163,20 @@ function generateScheme(opts) {
   const { design, startSubStrand, endSubStrand, startLesson, endLesson, skipSubStrands } = opts;
   const sequence = buildLessonSequence(design, startSubStrand, endSubStrand, { startLesson, endLesson, skip: skipSubStrands || [] });
   const calendar = buildCalendar({ lessonsPerWeek: design.lessons_per_week, ...opts });
+  const slotsAvailable = calendar.reduce((n, w) => n + w.slots.length, 0);
+
+  /* How far the term can really go from the chosen start: the suggestion shown to the teacher */
+  let reach = null;
+  try {
+    const lastSub = design.strands[design.strands.length - 1].sub_strands.slice(-1)[0].id;
+    const full = buildLessonSequence(design, startSubStrand, lastSub, { startLesson, skip: skipSubStrands || [] });
+    const n = Math.min(slotsAvailable, full.length);
+    if (n > 0) reach = { ...full[n - 1], lessonsPlaced: n, endOfDesign: n === full.length };
+  } catch { /* no suggestion */ }
+
+  /* squeeze: the teacher chose to cover more than the slots hold, so several lessons share a period */
+  const squeeze = Boolean(opts.squeeze) && sequence.length > slotsAvailable && slotsAvailable > 0;
+  const slotOf = (i) => (squeeze ? Math.floor((i * slotsAvailable) / sequence.length) : i);
 
   const rows = [];
   let weekNo = 0;
@@ -158,12 +184,16 @@ function generateScheme(opts) {
   let halfTermShown = false;
   let lastWeekWithLessons = 0;
 
+  let g = 0; /* index of the slot in the whole term */
   for (const week of calendar) {
     // A week with no teaching slots (the half-term week, or all holidays) is not numbered.
     if (week.slots.length === 0) continue;
     weekNo++;
+    let slotInWeek = 0;
 
     for (const slot of week.slots) {
+      slotInWeek++;
+      const myG = g++;
       if (next >= sequence.length) break;
       // The HALF TERM row goes at the exact point where the break falls: after the last
       // lesson before the break and before the first lesson after it. It is only shown
@@ -178,22 +208,25 @@ function generateScheme(opts) {
         });
         halfTermShown = true;
       }
-      rows.push({
-        type: 'LESSON',
-        week: weekNo,
-        lessonOfWeek: rows.filter((r) => r.type === 'LESSON' && r.week === weekNo).length + 1,
-        weekFrom: week.weekFrom,
-        weekTo: week.weekTo,
-        ...slot,
-        ...sequence[next],
-        lessonNo: next + 1,
-      });
-      next++;
-      lastWeekWithLessons = weekNo;
+      /* one lesson per slot; when squeezing, every lesson that maps to this slot shares it */
+      do {
+        rows.push({
+          type: 'LESSON',
+          week: weekNo,
+          lessonOfWeek: slotInWeek,
+          weekFrom: week.weekFrom,
+          weekTo: week.weekTo,
+          ...slot,
+          ...sequence[next],
+          lessonNo: next + 1,
+          ...(squeeze ? { squeezed: true } : {}),
+        });
+        next++;
+        lastWeekWithLessons = weekNo;
+      } while (squeeze && next < sequence.length && slotOf(next) === myG);
     }
   }
 
-  const slotsAvailable = calendar.reduce((n, w) => n + w.slots.length, 0);
   const fits = next >= sequence.length;
   return {
     rows,
@@ -205,6 +238,9 @@ function generateScheme(opts) {
       fits,
       shortBy: fits ? 0 : sequence.length - next,
       spareSlots: fits ? slotsAvailable - sequence.length : 0,
+      extraPerWeek: opts.extraPerWeek || 0,
+      squeezed: squeeze,
+      reach,
       lastLesson: next > 0 ? rows.filter((r) => r.type === 'LESSON').pop() : null,
     },
   };

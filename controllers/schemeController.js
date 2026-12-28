@@ -282,9 +282,9 @@ const previewScheme = async (req, res, next) => {
       summary : result.summary,
       /* Each lesson row carries what the curriculum design already says for it (outcomes, experiences,
          inquiry questions, resources, assessment), so the scheme is complete without writing lessons. */
-      rows    : result.rows.map((r) => (r.type === 'LESSON'
+      rows    : scrubDeep(result.rows.map((r) => (r.type === 'LESSON'
         ? { ...r, fromDesign: buildFallback({ design, subStrandId: r.subStrandId, lessonNo: r.lessonInSubStrand }) }
-        : r)),
+        : r))),
     });
 
   } catch (error) {

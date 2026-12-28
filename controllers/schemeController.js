@@ -66,6 +66,9 @@ const readDesign = async (key) => {
     catch (err) { failed = true; console.error('Design lookup failed:', err.message); }
   }
   design = design || designs[key] || null;
+  /* Clean BEFORE it is remembered: the cached copy is what every later request gets
+     (before, only the first request was cleaned, so "Page |." and the Studocu code came back) */
+  if (design) design = scrubDeep(design);
   /* A storage hiccup is remembered for 15 seconds only, so one bad moment
      does not hide a design for ten minutes */
   designCache.set(key, { design, until: Date.now() + (failed ? 15 * 1000 : DESIGN_TTL) });
@@ -279,9 +282,9 @@ const previewScheme = async (req, res, next) => {
       summary : result.summary,
       /* Each lesson row carries what the curriculum design already says for it (outcomes, experiences,
          inquiry questions, resources, assessment), so the scheme is complete without writing lessons. */
-      rows    : result.rows.map((r) => (r.type === 'LESSON'
+      rows    : scrubDeep(result.rows.map((r) => (r.type === 'LESSON'
         ? { ...r, fromDesign: buildFallback({ design, subStrandId: r.subStrandId, lessonNo: r.lessonInSubStrand }) }
-        : r)),
+        : r))),
     });
 
   } catch (error) {

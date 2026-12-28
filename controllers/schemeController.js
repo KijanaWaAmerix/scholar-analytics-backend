@@ -380,4 +380,79 @@ const getTopics = async (req, res, next) => {
   }
 };
 
-module.exports = { designList, getTopics, getDesigns, previewScheme, getContent, resetContent, getStatus, loadDesign, getContentStore };
+/* audit */
+
+/* ══════════════════════════════════════════════════════════
+   @route   GET /api/schemes/audit
+   @desc    For every curriculum design: how complete it is for writing lesson plans.
+            Counts, per section of the lesson plan, the sub-strands that have nothing for it,
+            so the school knows which designs to re-import or fix.
+   @access  Admin, Teacher
+══════════════════════════════════════════════════════════ */
+const AUDIT_FIELDS = [
+  ['outcomes',              'Learning outcomes'],
+  ['experiences',           'Learning experiences'],
+  ['key_inquiry_questions', 'Key inquiry questions'],
+  ['core_competencies',     'Core competencies'],
+  ['values',                'Values'],
+  ['pcis',                  'PCIs'],
+  ['resources',             'Learning resources'],
+  ['assessment',            'Assessment'],
+];
+
+const auditOne = (key, design) => {
+  const subs = (design.strands || []).flatMap((st) => (st.sub_strands || []).map((sub) => ({ ...sub, _strand: st.name })));
+  const has = (v) => Array.isArray(v) ? v.some((x) => String(x || '').trim()) : !!String(v || '').trim();
+  const missing = {};
+  const examples = {};
+  AUDIT_FIELDS.forEach(([f]) => {
+    const bad = subs.filter((sub) => !has(sub[f]));
+    missing[f] = bad.length;
+    examples[f] = bad.slice(0, 3).map((sub) => `${sub.id} ${sub.name}`);
+  });
+  const noLessons = subs.filter((sub) => !(Number(sub.lessons) > 0)).length;
+  const fewOutcomes = subs.filter((sub) => has(sub.outcomes) && (sub.outcomes || []).length < 2).length;
+  const estimated = (String(design.note || '').match(/estimated/gi) || []).length;
+  const n = subs.length;
+  /* a section is "weak" when more than a fifth of the sub-strands have nothing for it, "missing" when most do */
+  const level = (c) => (n === 0 ? 'missing' : c === 0 ? 'ok' : c / n > 0.5 ? 'missing' : c / n > 0.2 ? 'weak' : 'few');
+  /* resources and assessment have a standard list the lesson plan falls back on, so a gap there is shown but is not a defect */
+  const FALLBACK = new Set(['resources', 'assessment']);
+  const sections = AUDIT_FIELDS.map(([f, label]) => ({
+    field: f, label, missing: missing[f], examples: examples[f],
+    level: FALLBACK.has(f) && missing[f] ? 'default' : level(missing[f]),
+  }));
+  const rank = { ok: 0, default: 0, few: 1, weak: 2, missing: 3 };
+  const worst = sections.reduce((m, x) => Math.max(m, rank[x.level]), 0);
+  return {
+    key,
+    grade: design.grade,
+    learningArea: design.learning_area,
+    strands: (design.strands || []).length,
+    subStrands: n,
+    lessons: subs.reduce((t, sub) => t + (Number(sub.lessons) || 0), 0),
+    lessonsPerWeek: design.lessons_per_week,
+    lessonMinutes: design.lesson_minutes,
+    noLessons, fewOutcomes, estimatedLessonCounts: estimated,
+    sections,
+    status: n === 0 ? 'missing' : (worst >= 3 || noLessons > n * 0.2) ? 'poor' : worst === 2 ? 'check' : 'good',
+  };
+};
+
+const designAudit = async (req, res, next) => {
+  try {
+    const { list, storageProblem } = await designList();
+    const out = [];
+    for (const d of list) {
+      const full = await loadDesign(d.key);
+      if (full) out.push(auditOne(d.key, full));
+    }
+    const rank = (g) => (/^pp\s*1|^0$/i.test(String(g)) ? -2 : /^pp\s*2|^-1$/i.test(String(g)) ? -1 : Number(String(g).replace(/\D/g, '')) || 99);
+    out.sort((a, b) => rank(a.grade) - rank(b.grade) || String(a.learningArea).localeCompare(String(b.learningArea)));
+    res.status(200).json({ success: true, count: out.length, designs: out, storageProblem });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = { auditOne, designAudit, designList, getTopics, getDesigns, previewScheme, getContent, resetContent, getStatus, loadDesign, getContentStore };

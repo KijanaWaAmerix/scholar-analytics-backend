@@ -1,0 +1,61 @@
+# Scholar Analytics (clean-room rebuild): web app + worker + PostgreSQL.
+#   cp .env.example .env     (fill it in; set POSTGRES_PASSWORD and SESSION_SECRET)
+#   docker compose up -d --build
+# The app listens on 127.0.0.1:3000 only; put Caddy or Nginx in front for HTTPS.
+
+x-app: &app
+  build: .
+  image: scholar-analytics-next:latest
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    DATABASE_URL: postgres://scholar:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/scholar
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: '5' }
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: scholar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: scholar
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # not published: only the other containers can reach it
+    expose: ['5432']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U scholar -d scholar']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  migrate:
+    <<: *app
+    restart: 'no'
+    command: ['node', 'src/db/migrate.ts']
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  app:
+    <<: *app
+    ports: ['127.0.0.1:3000:3000']
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *app
+    command: ['node', 'src/worker/index.ts']
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:

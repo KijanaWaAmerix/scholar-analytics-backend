@@ -16,16 +16,17 @@ export default {
     // Public address people open (no trailing slash). Used in emails and cookies.
     APP_URL: z.string().url().default('http://localhost:3000'),
 
-    // Cloudflare R2 (S3-compatible). Private bucket; files are served by signed URL.
-    R2_ACCOUNT_ID: optionalText,
-    R2_ACCESS_KEY_ID: optionalText,
-    R2_SECRET_ACCESS_KEY: optionalText,
-    R2_BUCKET: optionalText,
+    // Backblaze B2 (S3-compatible). Private bucket; files are served by signed URL.
+    // Same setting names as the original system, so the same bucket and key setup applies.
+    STORAGE_ENDPOINT: z.string().url().optional(),
+    STORAGE_REGION: optionalText,
+    STORAGE_BUCKET: optionalText,
+    STORAGE_KEY_ID: optionalText,
+    STORAGE_SECRET_KEY: optionalText,
 
-    // Africa's Talking SMS
-    AT_USERNAME: optionalText,
-    AT_API_KEY: optionalText,
-    AT_SENDER_ID: optionalText,
+    // Ping Africa SMS (bulk.ping.africa). The sender ID needs Ping's approval first.
+    PING_API_KEY: optionalText,
+    PING_SENDER_ID: optionalText,
 
     // SMTP email
     SMTP_HOST: optionalText,

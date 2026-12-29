@@ -15,7 +15,8 @@ which is used only as a read-only reference for features and business rules.
 | UI                 | Tailwind CSS 4, Solid UI components (`solidui-cli`)                                                                  |
 | Data               | PostgreSQL 16, one shared database, `school_id` on tenant tables, Drizzle ORM, row-level security (milestone 2)      |
 | Validation         | Zod                                                                                                                  |
-| Files              | Cloudflare R2 (private bucket, signed URLs)                                                                          |
+| Files              | Backblaze B2 through its S3-compatible API (private bucket, signed URLs)                                             |
+| SMS                | Ping Africa                                                                                                          |
 | Background work    | A separate Node worker process on the same database                                                                  |
 | Tests              | Vitest, Playwright, Testcontainers                                                                                   |
 

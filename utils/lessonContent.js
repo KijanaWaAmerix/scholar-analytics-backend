@@ -210,9 +210,23 @@ const buildFallback = ({ design, subStrandId, lessonNo, lang = languageFor(desig
 };
 
 /* ── Layer 3b: the same plain lesson, with the teaching points taken from stored notes ── */
+/* Notes copied from a PDF or a book are wrapped in the middle of sentences: join a line that carries on
+   (it starts in lower case and the line before did not end a sentence) to the line before it. */
+const joinWrapped = (text) => {
+  const out = [];
+  for (const raw of String(text || '').split(/\n+/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const body = line.replace(/^[-•*\d.)\s]+/, '');
+    if (out.length && /^[a-z]/.test(body) && !/[.!?:]$/.test(out[out.length - 1])) out[out.length - 1] += ` ${body}`;
+    else out.push(line);
+  }
+  return out.join('\n');
+};
+
 const noteItems = (text) => {
   const items = [];
-  for (const line of String(text || '').split(/\n+/)) {
+  for (const line of joinWrapped(text).split(/\n+/)) {
     const clean = cleanText(line.replace(/^[-•*\d.)\s]+/, ''), 2000);
     if (clean.length < 30) continue;                         /* headings and fragments */
     /* long paragraphs become sentences */
@@ -372,14 +386,16 @@ const matchNotes = (notesText, topic, maxChars = 4500, loose = false) => {
     const low = loose ? blocks[i].toLowerCase() : '';
     const has = (w) => bt[i].has(w) || (loose && w.length >= 5 && low.includes(w));
     const score = want.reduce((n, w) => n + (has(w) ? idf[w] : 0) + (head.has(w) ? idf[w] : 0), 0);
-    return { i, score };
+    const hits = want.filter(has).length;
+    /* one shared word ("methods", "physical") does not make a block about the topic */
+    return { i, score: hits >= Math.min(2, want.length) ? score : 0 };
   });
   const top = Math.max(...scored.map((x) => x.score));
   if (top <= 0) return { text: '', blocks: 0 };
   /* Normally only the blocks close to the best one; when that leaves very little, let weaker ones in */
   let chosen = scored.filter((x) => x.score >= top * 0.45).sort((a, b) => b.score - a.score);
   if (chosen.reduce((n, c) => n + blocks[c.i].length, 0) < 900) {
-    chosen = scored.filter((x) => x.score >= top * 0.2).sort((a, b) => b.score - a.score);
+    chosen = scored.filter((x) => x.score > 0 && x.score >= top * 0.2).sort((a, b) => b.score - a.score);
   }
   const picked = [];
   let size = 0;
@@ -735,6 +751,6 @@ const createLessonEngine = ({ ai = null, store = null, sleep = defaultSleep } = 
 };
 
 module.exports = {
-  MAX_BATCH, LABELS, languageFor, findSubStrand, cleanText, cleanLesson,
+  joinWrapped, MAX_BATCH, LABELS, languageFor, findSubStrand, cleanText, cleanLesson,
   buildFallback, pickOutcomes, buildFromNotes, groupLessons, mergeFallbacks, noteItems, matchNotes, createLessonEngine, outlinePrompt, lessonsPrompt,
 };

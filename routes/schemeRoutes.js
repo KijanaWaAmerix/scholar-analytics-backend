@@ -16,7 +16,7 @@ const contentLimiter = rateLimit({
   message        : { success: false, message: 'Too many requests. Please try again in a few minutes.' },
 });
 
-const { getTopics, getDesigns, designAudit, previewScheme, getContent, resetContent, getStatus } = require('../controllers/schemeController');
+const { getTopics, getDesigns, designAudit, notesAudit, previewScheme, getContent, resetContent, getStatus } = require('../controllers/schemeController');
 
 const { protect, checkSchool }   = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
@@ -29,6 +29,9 @@ router.get('/designs', authorize('admin', 'teacher', 'superadmin'), getDesigns);
 
 /* GET  /api/schemes/audit    — how complete every design is for writing lesson plans */
 router.get('/audit', authorize('admin', 'teacher', 'superadmin'), designAudit);
+
+/* GET  /api/schemes/notes-audit?designKey=  — notes that are missing or not about their sub-strand */
+router.get('/notes-audit', authorize('admin', 'teacher', 'superadmin'), notesAudit);
 
 /* POST /api/schemes/preview  — lay out weeks, dates and half-term */
 router.post('/preview', authorize('admin', 'teacher', 'superadmin'), previewScheme);

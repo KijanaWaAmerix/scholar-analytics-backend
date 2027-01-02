@@ -13,7 +13,7 @@ const { getAi }          = require('../utils/ai');
 const { getGemini }      = require('../utils/gemini');
 const { getBackupAi }    = require('../utils/backupAi');
 const { createContentStore, DESIGN_KEY, SUB_ID } = require('../utils/contentStore');
-const { createLessonEngine, buildFallback } = require('../utils/lessonContent');
+const { createLessonEngine, buildFallback, keepRelevantNotes, lessonBelongs, languageFor } = require('../utils/lessonContent');
 const { runChecks }          = require('../utils/setupCheck');
 
 /* Content store and engine are built on first use, so a missing setting
@@ -458,4 +458,55 @@ const designAudit = async (req, res, next) => {
   }
 };
 
-module.exports = { auditOne, designAudit, designList, getTopics, getDesigns, previewScheme, getContent, resetContent, getStatus, loadDesign, getContentStore };
+/* ══════════════════════════════════════════════════════════
+   @route   GET /api/schemes/notes-audit?designKey=...
+   @desc    For one design: which sub-strands have no notes, which have notes that are not about
+            them, and which saved lessons are not about their sub-strand.
+   @access  Admin, Teacher, Superadmin
+══════════════════════════════════════════════════════════ */
+const notesAudit = async (req, res, next) => {
+  try {
+    const designKey = String(req.query.designKey || '');
+    const store = getContentStore();
+    if (!store) return res.status(503).json({ success: false, message: 'Storage is not set up.' });
+    const design = await loadDesign(designKey);
+    if (!design) return res.status(400).json({ success: false, message: 'Unknown curriculum design.' });
+    const lang = languageFor(design);
+    const subs = (design.strands || []).flatMap((st) => (st.sub_strands || []).map((sub) => ({ ...sub, _strand: st.name })));
+
+    const one = async (sub) => {
+      let raw = '';
+      try { raw = (await store.getNotes(designKey, sub.id)) || ''; } catch { /* counted as none */ }
+      const k = keepRelevantNotes(design, sub, raw);
+      const suspect = [];
+      let stored = 0;
+      for (let n = 1; n <= (Number(sub.lessons) || 0); n += 1) {
+        let lesson = null;
+        try { lesson = await store.getLesson(designKey, sub.id, lang, n); } catch { /* skip */ }
+        if (!lesson) continue;
+        stored += 1;
+        if (!lessonBelongs(design, sub, lesson)) suspect.push(n);
+      }
+      const notes = !k.total ? 'none' : !k.kept ? 'unrelated' : k.dropped ? 'partly' : 'ok';
+      return { id: sub.id, name: sub.name, strand: sub._strand, notes, blocks: k.total, kept: k.kept, dropped: k.dropped, storedLessons: stored, suspectLessons: suspect };
+    };
+
+    /* a few at a time, so one design never floods the storage */
+    const rows = [];
+    for (let i = 0; i < subs.length; i += 6) rows.push(...await Promise.all(subs.slice(i, i + 6).map(one)));
+
+    const count = (f) => rows.filter(f).length;
+    res.status(200).json({
+      success: true, designKey, learningArea: design.learning_area, grade: design.grade,
+      summary: {
+        subStrands: rows.length, noNotes: count((r) => r.notes === 'none'), unrelated: count((r) => r.notes === 'unrelated'),
+        partly: count((r) => r.notes === 'partly'), suspectLessons: rows.reduce((n, r) => n + r.suspectLessons.length, 0),
+      },
+      subStrands: rows,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = { auditOne, notesAudit, designAudit, designList, getTopics, getDesigns, previewScheme, getContent, resetContent, getStatus, loadDesign, getContentStore };

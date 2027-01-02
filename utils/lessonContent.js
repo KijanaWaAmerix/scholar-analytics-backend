@@ -408,6 +408,70 @@ const matchNotes = (notesText, topic, maxChars = 4500, loose = false) => {
   return { text: picked.map((i) => blocks[i]).join('\n\n'), blocks: picked.length };
 };
 
+/* ── Notes must belong to the sub-strand ──────────────────────
+   Notes are filed under a sub-strand, but a file can be put under the wrong one. A block of notes is used
+   only when it shares real words with what the curriculum design says about THIS sub-strand
+   (its name, scope, outcomes, activities and questions). Everything else is left out, so a plan for water
+   hardness can never carry text about alloys. With nothing left, the plan is built from the design alone. */
+const vocabOf = (sub) => new Set(tokens([
+  sub.name, sub.scope, ...(sub.outcomes || []), ...(sub.experiences || []), ...(sub.key_inquiry_questions || []),
+  ...(Array.isArray(sub.content) ? sub.content : []),
+].filter(Boolean).join(' ')).filter((w) => w.length >= 5));
+
+/* For a whole design: the words of every sub-strand, and how distinctive each word is
+   (a word found in every sub-strand, like "learners", says nothing about which one a text belongs to). */
+const designIndex = new WeakMap();
+const indexOf = (design) => {
+  if (designIndex.has(design)) return designIndex.get(design);
+  const subs = (design.strands || []).flatMap((st) => st.sub_strands || []);
+  const vocabs = new Map(subs.map((s) => [s.id, vocabOf(s)]));
+  const df = new Map();
+  vocabs.forEach((v) => v.forEach((w) => df.set(w, (df.get(w) || 0) + 1)));
+  const idf = (w) => Math.log((subs.length + 1) / (df.get(w) || 1)) - Math.log(1.6);   /* 0 or less for words spread over most of the design */
+  const out = { vocabs, idf, count: subs.length };
+  designIndex.set(design, out);
+  return out;
+};
+
+/* How strongly a text points at one sub-strand: the weight of the distinctive words it shares with it */
+const pointsAt = (index, subId, text) => {
+  const vocab = index.vocabs.get(subId);
+  if (!vocab) return { score: 0, words: 0 };
+  let score = 0, words = 0;
+  new Set(tokens(text).filter((w) => w.length >= 5)).forEach((w) => {
+    if (!vocab.has(w)) return;
+    const weight = index.idf(w);
+    if (weight > 0.5) { score += weight; words += 1; }
+  });
+  return { score, words };
+};
+
+/* A block belongs to a sub-strand when it shares at least two distinctive words with it AND no other
+   sub-strand of the design fits it clearly better. */
+const blockBelongs = (design, sub, block) => {
+  const index = indexOf(design);
+  const mine = pointsAt(index, sub.id, block);
+  if (mine.words < 2) return false;
+  for (const other of index.vocabs.keys()) {
+    if (other === sub.id) continue;
+    if (pointsAt(index, other, block).score > mine.score * 1.25) return false;
+  }
+  return true;
+};
+
+const keepRelevantNotes = (design, sub, text) => {
+  const blocks = notesBlocks(text);
+  if (!blocks.length) return { text: '', total: 0, kept: 0, dropped: 0 };
+  const kept = blocks.filter((b) => blockBelongs(design, sub, b));
+  return { text: kept.join('\n\n'), total: blocks.length, kept: kept.length, dropped: blocks.length - kept.length };
+};
+
+/* Is a lesson that was saved earlier still about its sub-strand? */
+const lessonBelongs = (design, sub, lesson) => {
+  const text = JSON.stringify([lesson?.focus, lesson?.outcomes, lesson?.development, lesson?.introduction, lesson?.conclusion]);
+  return blockBelongs(design, sub, text);
+};
+
 const topicPrompt = ({ design, sub, lang, notes, topic, span = 1 }) => [
   `You are a Kenyan CBC teacher writing ONE lesson plan for ${design.grade} ${design.learning_area}, sub-strand "${sub.name}". The lesson is ${design.lesson_minutes} minutes: 5 minutes introduction, ${design.lesson_minutes - 10} minutes development, 5 minutes conclusion.`,
   'The teacher has said what this lesson covers (between <teacher_topic> tags). Plan exactly that, nothing more. Give it lessonNo 1.',
@@ -485,6 +549,12 @@ const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const createLessonEngine = ({ ai = null, store = null, sleep = defaultSleep } = {}) => {
   const inFlight = new Map();
 
+  /* The notes saved for a sub-strand, minus anything that is not about it */
+  const notesFor = async (designKey, design, sub) => {
+    const raw = (await store.getNotes(designKey, sub.id)) || '';
+    return keepRelevantNotes(design, sub, raw).text;
+  };
+
   /* Ask for JSON; try twice before giving up */
   const callJson = async (prompt, schema) => {
     let lastErr;
@@ -516,7 +586,7 @@ const createLessonEngine = ({ ai = null, store = null, sleep = defaultSleep } = 
 
   /* Generate and save the lessons that are not stored yet */
   const generate = async ({ design, designKey, sub, lang, numbers }) => {
-    const notes   = (await store.getNotes(designKey, sub.id)) || '';
+    const notes   = await notesFor(designKey, design, sub);
     const outline = await ensureOutline({ design, designKey, sub, lang, notes });
     const out     = await callJson(
       lessonsPrompt({ design, sub, lang, notes, outline, numbers }),
@@ -593,7 +663,7 @@ const createLessonEngine = ({ ai = null, store = null, sleep = defaultSleep } = 
     /* Stored notes can make the plain lesson better, so read them once if any lesson needs the fallback */
     let notesText = '';
     if (store && numbers.some((n) => !have[n])) {
-      try { notesText = (await store.getNotes(designKey, sub.id)) || ''; } catch { notesText = ''; }
+      try { notesText = await notesFor(designKey, design, sub); } catch { notesText = ''; }
     }
 
     const lessons = numbers.map((n) => {
@@ -631,7 +701,7 @@ const createLessonEngine = ({ ai = null, store = null, sleep = defaultSleep } = 
         }
       } catch { /* try the next source */ }
       try {
-        const text = (await store.getNotes(designKey, sub.id)) || '';
+        const text = await notesFor(designKey, design, sub);
         const heads = [];
         const seen = new Set();
         for (const block of text.split(/\n{2,}/)) {
@@ -713,7 +783,7 @@ const createLessonEngine = ({ ai = null, store = null, sleep = defaultSleep } = 
     if (clean.length < 3) throw Object.assign(new Error('Type what the lesson will cover.'), { statusCode: 400 });
 
     let notesText = '';
-    if (store) { try { notesText = (await store.getNotes(designKey, sub.id)) || ''; } catch { notesText = ''; } }
+    if (store) { try { notesText = await notesFor(designKey, design, sub); } catch { notesText = ''; } }
     /* A whole topic (several suggested lessons) gets more of the notes and one combined plan */
     const span = Number.isInteger(lessonTo) && lessonTo > lessonNo ? Math.min(lessonTo, sub.lessons) - lessonNo + 1 : 1;
     const matched = matchNotes(notesText, clean, span > 1 ? 7000 : 4500);
@@ -751,6 +821,6 @@ const createLessonEngine = ({ ai = null, store = null, sleep = defaultSleep } = 
 };
 
 module.exports = {
-  joinWrapped, MAX_BATCH, LABELS, languageFor, findSubStrand, cleanText, cleanLesson,
+  keepRelevantNotes, lessonBelongs, joinWrapped, MAX_BATCH, LABELS, languageFor, findSubStrand, cleanText, cleanLesson,
   buildFallback, pickOutcomes, buildFromNotes, groupLessons, mergeFallbacks, noteItems, matchNotes, createLessonEngine, outlinePrompt, lessonsPrompt,
 };
